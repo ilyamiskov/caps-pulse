@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var accessTimer: Timer?
     private var lastToggle = Date.distantPast
     private var showInDock = false
+    private var showInMenuBar = true
     private var shortcut: Shortcut?
     private var updates: Updates?
     private var updateAnswer: Updates.Answer?       // to a check you asked for
@@ -53,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let saved = UserDefaults.standard
         if let value = saved.object(forKey: "turnedOn") as? Bool { turnedOn = value }
         showInDock = saved.bool(forKey: "showInDock")
+        if let value = saved.object(forKey: "showInMenuBar") as? Bool { showInMenuBar = value }
+        updateMenuBarIcon()
         statusItem.button?.appearsDisabled = !turnedOn
 
         // Only visible while the app is in the Dock.
@@ -96,11 +99,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         agents.forEach { $0.shutDown() }
     }
 
-    /// Clicking the Dock icon opens the menu in the menu bar.
+    /// Clicking the Dock icon, or opening the app again, opens the menu in the
+    /// menu bar. A hidden icon comes back for as long as the menu is open.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // Not through the main queue: the open menu would hold it up, and the
         // light and the menu itself would stop updating.
-        perform(#selector(openMenu), with: nil, afterDelay: 0)
+        let hidden = !statusItem.isVisible
+        statusItem.isVisible = true
+        perform(#selector(openMenu), with: nil, afterDelay: hidden ? 0.3 : 0)   // macOS places it first
         return false
     }
 
@@ -235,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             test: { [weak self] in self?.test($0) },
             toggleLogin: { [weak self] in self?.toggleLogin() },
             toggleDock: { [weak self] in self?.toggleDock() },
+            toggleMenuBar: { [weak self] in self?.toggleMenuBar() },
             checkForUpdates: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.checkForUpdates() }
             },
@@ -268,7 +275,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         fitPanel()
     }
 
-    @objc private func openMenu() { statusItem.button?.performClick(nil) }
+    @objc private func openMenu() {
+        statusItem.button?.performClick(nil)
+        updateMenuBarIcon()         // in case the menu didn't open
+    }
+
+    /// The open menu hangs from the icon, so the icon stays until it closes.
+    @objc private func updateMenuBarIcon() {
+        statusItem.isVisible = showInMenuBar || menuIsOpen
+    }
 
     private func fitPanel() {
         guard let view = panelView else { return }
@@ -289,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
+        model.showInMenuBar = showInMenuBar
         model.newVersion = updates?.available
     }
 
@@ -315,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             accessTimer?.invalidate()
             accessTimer = nil
             shortcut?.cancel()
+            perform(#selector(updateMenuBarIcon), with: nil, afterDelay: 0)
         }
     }
 
@@ -385,6 +402,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         UserDefaults.standard.set(showInDock, forKey: "showInDock")
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
         refreshPanel()
+    }
+
+    private func toggleMenuBar() {
+        showInMenuBar.toggle()
+        UserDefaults.standard.set(showInMenuBar, forKey: "showInMenuBar")
+        updateMenuBarIcon()
+        refreshPanel()
+        fitPanel()                  // a line of help came or went
     }
 
     @objc private func checkForUpdates() {

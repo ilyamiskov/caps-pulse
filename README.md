@@ -32,6 +32,8 @@ To update, quit Caps Pulse and do the same with the new version. macOS may ask y
 
 Click the key icon in the menu bar for the settings. `⌃⌥L` turns Caps Pulse on and off in any app, and you can change that shortcut in the menu.
 
+To hide the key icon, turn off Show in menu bar. The light keeps working. To see the menu again, open Caps Pulse from the Applications folder.
+
 | Light | Meaning |
 | --- | --- |
 | Pulses | An agent is working |

@@ -22,6 +22,7 @@ final class PanelModel: ObservableObject {
     @Published var testProgress = 0.0      // 0 to 1
     @Published var launchAtLogin = false
     @Published var showInDock = false
+    @Published var showInMenuBar = true
     @Published var newVersion: String?     // when there is one to download
 }
 
@@ -33,6 +34,7 @@ struct PanelActions {
     var test: (Pulser.Mode) -> Void
     var toggleLogin: () -> Void
     var toggleDock: () -> Void
+    var toggleMenuBar: () -> Void
     var checkForUpdates: () -> Void
     var download: () -> Void
     var setUp: () -> Void
@@ -209,6 +211,11 @@ struct PanelView: View {
                 line
                 row("Show in Dock") {
                     toggle("Show in Dock", model.showInDock, actions.toggleDock)
+                }
+                line
+                row("Show in menu bar",
+                    model.showInMenuBar ? nil : "To see this menu, open Caps Pulse again.") {
+                    toggle("Show in menu bar", model.showInMenuBar, actions.toggleMenuBar)
                 }
                 line
                 row("Keyboard shortcut",
