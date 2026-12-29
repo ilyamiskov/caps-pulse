@@ -78,7 +78,12 @@ final class Pulser {
     private let settle = 0.3                // dark before the first blink
     private let scanEvery = 3.0             // between looks for new keyboards
 
-    init() {
+    /// Called on the main thread whenever the light goes on or off.
+    private let changed: @MainActor (Bool) -> Void
+    private var lit = false                 // only used by the loop
+
+    init(changed: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        self.changed = changed
         light.set(.auto)                    // clears anything left by a crash
     }
 
@@ -118,6 +123,7 @@ final class Pulser {
             let playing = mode
             if playing == .off {
                 light.set(.auto)
+                report(false)
                 running = false
                 lock.broadcast()
                 lock.unlock()
@@ -154,9 +160,20 @@ final class Pulser {
         _ = show(false, for: pause - settle, in: .attention)
     }
 
+    private func report(_ on: Bool) {
+        guard on != lit else { return }
+        lit = on
+        // Not through the main queue: an open menu would hold it up.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [changed] in
+            MainActor.assumeIsolated { changed(on) }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     /// Sets the light and waits. Returns false as soon as another signal is wanted.
     private func show(_ on: Bool, for seconds: Double, in playing: Mode) -> Bool {
         light.set(on ? .on : .off)
+        report(on)
         let end = Date().addingTimeInterval(seconds)
         lock.lock(); defer { lock.unlock() }
         while mode == playing { if !lock.wait(until: end) { break } }

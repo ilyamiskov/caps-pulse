@@ -52,6 +52,8 @@ To hide the key icon, turn off Show menu bar icon. The light keeps working. To s
 | Blinks twice, repeatedly | An agent needs your answer |
 | Off | Nothing is happening |
 
+The key icon in the menu bar turns green whenever the light is on.
+
 It doesn't light up for a finished answer if you're already in that app.
 
 ## Privacy

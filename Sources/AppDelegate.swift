@@ -4,7 +4,10 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    private let pulser = Pulser()
+    /// The menu bar icon turns green whenever the light is on.
+    private lazy var pulser = Pulser { [weak self] lit in
+        self?.statusItem.button?.image = lit ? MenuIcon.lit : MenuIcon.dark
+    }
     private let agents = [AgentTracker(.claude), AgentTracker(.chatGPT)]
     private let watchQueue = DispatchQueue(label: "caps-pulse.watch", qos: .utility)
     private var statusItem: NSStatusItem!
@@ -50,7 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = MenuIcon.make()
+        statusItem.button?.image = MenuIcon.dark
+        _ = pulser                      // now, to clear anything left by a crash
 
         let saved = UserDefaults.standard
         if let value = saved.object(forKey: "turnedOn") as? Bool { turnedOn = value }
