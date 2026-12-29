@@ -65,17 +65,14 @@ final class Pulser {
     private var running = false
 
     private let pulse = 1.6           // seconds per pulse
+    private let dark = 0.3            // seconds without light between pulses
     private let blink = 0.15          // seconds per blink, and between the two
     private let pause = 1.2           // seconds between pairs of blinks
     private let beat = 0.0167         // seconds per on/off cycle
     private let topBeat = 0.022       // the slowest beat near a full-power peak
 
-    /// Share of full power at the bottom of the pulse. Any lower needs slower
-    /// flashes, which start to show.
-    private let lowest = 0.25
-
-    /// Turning on and off may go dimmer than the pulse, because it passes
-    /// through those levels only once.
+    /// Share of full power where the pulse begins and ends. Any lower needs
+    /// slower flashes, which start to show, so from here the light goes dark.
     private let faintest = 0.12
     private let fadeInTime = 0.6
     private let fadeOutTime = 0.5
@@ -153,7 +150,6 @@ final class Pulser {
             // The keyboard can't flash for less than `flash`, nor go dark for
             // less, so the flashing stays between those limits.
             let gamma = 2.2                         // eyes are not linear
-            let dimmest = pow(lowest, 1 / gamma)
             let faint = pow(faintest, 1 / gamma)
             // There is nothing between this and the steady, full light at the peak.
             let brightest = pow(max(1 - flash * 1.05 / topBeat, 0.55), 1 / gamma)
@@ -193,12 +189,13 @@ final class Pulser {
             }
 
             var level = faint
+            var resting = false         // in the dark between two pulses
 
             /// Fades in to halfway up, where the pulse takes over at about the
             /// same speed. Returns the time that pulse would have begun.
             func fadeIn() -> Double {
                 let begun = Self.now()
-                let half = (dimmest + 1) / 2
+                let half = (faint + 1) / 2
                 while Self.now() - begun < fadeInTime, currentMode() == .thinking, fadesAllowed() {
                     level = faint + (half - faint) * (Self.now() - begun) / fadeInTime
                     cycle(level)
@@ -211,9 +208,19 @@ final class Pulser {
             while playing != .off {
                 let time = Self.now() - start
                 if playing == .thinking {
-                    let wave = (1 - cos(2 * Double.pi * time / pulse)) / 2
-                    level = dimmest + (1 - dimmest) * wave
-                    cycle(level)
+                    let t = time.truncatingRemainder(dividingBy: pulse + dark)
+                    resting = t >= pulse
+                    if resting {
+                        write(false)
+                        level = faint
+                        owed = 0
+                        Self.sleep(until: Self.now() + 0.01)
+                        next = Self.now()
+                    } else {
+                        let wave = (1 - cos(2 * Double.pi * t / pulse)) / 2
+                        level = faint + (1 - faint) * wave
+                        cycle(level)
+                    }
                 } else {
                     let t = time.truncatingRemainder(dividingBy: 3 * blink + pause)
                     write(t < blink || (t >= 2 * blink && t < 3 * blink))
@@ -222,7 +229,7 @@ final class Pulser {
 
                 let wanted = currentMode()
                 if wanted != playing {
-                    if playing == .thinking {
+                    if playing == .thinking, !(resting && wanted == .off) {
                         // Into blinking: swell to full, which becomes the first
                         // blink. Into off: fade out, never cut off.
                         let target = wanted == .attention ? 1 : faint
