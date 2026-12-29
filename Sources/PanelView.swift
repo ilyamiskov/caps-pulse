@@ -198,7 +198,7 @@ struct PanelView: View {
                 if !model.finished.isEmpty {
                     line
                     row("\(model.finished.joined(separator: " and ")) finished") {
-                        Button("Stop Blinking", action: actions.stopBlinking)
+                        Button("Turn Off Light", action: actions.stopBlinking)
                     }
                 }
                 line
@@ -226,6 +226,7 @@ struct PanelView: View {
                 row("Test", "Plays for 8 seconds.", progress: model.testing ? model.testProgress : nil) {
                     HStack(spacing: 6) {
                         Button("Thinking") { actions.test(.thinking) }
+                        Button("Ready") { actions.test(.ready) }
                         Button("Waiting") { actions.test(.attention) }
                     }
                     .fixedSize()            // never cut off a button's name

@@ -91,8 +91,8 @@ final class AgentTracker {
             working = false
             stopped = Date()
         }
-        // The button may vanish for a moment between steps, so the pulse carries
-        // on briefly before it turns into blinking.
+        // The button may vanish for a moment between steps, so the flicker carries
+        // on briefly before the light says it is done.
         if let date = stopped, Date().timeIntervalSince(date) > 0.5 {
             stopped = nil
             finished = true
