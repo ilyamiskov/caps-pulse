@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
         "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "com.github.wez.wezterm",
         "org.alacritty", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
-        "dev.zed.Zed", "com.apple.dt.Xcode",
+        "dev.zed.Zed", "com.apple.dt.Xcode", "com.superlogical.rex",
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
