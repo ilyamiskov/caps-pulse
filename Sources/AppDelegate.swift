@@ -25,7 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var testTimer: Timer?
     private static let testLength = 8.0
     private var turnedOn = true
-    private var turnedOnAt = Date.distantPast
     private var checkingCode = false
     private var lastCodeCheck = Date.distantPast
     private let accessQueue = DispatchQueue(label: "caps-pulse.access", qos: .utility)
@@ -212,12 +211,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    private func updateLight(instantly: Bool = false) {
+    private func updateLight() {
         let finished = self.finished, asking = self.asking
-        let mode: Pulser.Mode = !asking.isEmpty || !finished.isEmpty ? .attention : (thinking ? .thinking : .off)
-        // Turning the app on takes effect at once, without the fade.
-        let fresh = Date().timeIntervalSince(turnedOnAt) < 1
-        pulser.setMode(testMode ?? mode, instantly: instantly || fresh)
+        // A question comes first, because that agent can't go on without you.
+        let mode: Pulser.Mode = !asking.isEmpty ? .attention
+            : !finished.isEmpty ? .ready
+            : thinking ? .thinking : .off
+        pulser.setMode(testMode ?? mode)
         var resize = false
         if model.finished != finished {
             model.finished = finished
@@ -386,8 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         testNumber += 1
         testTimer?.invalidate()
         model.testing = false
-        turnedOnAt = turnedOn ? Date() : .distantPast
-        updateLight(instantly: true)
+        updateLight()
         refreshPanel()
     }
 

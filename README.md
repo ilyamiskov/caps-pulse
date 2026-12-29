@@ -2,7 +2,7 @@
 
 # Caps Pulse
 
-Caps Pulse turns your Caps Lock indicator light into a status light for your AI agents. It pulses while the agent is thinking and blinks twice when the agent needs you.
+Caps Pulse turns your Caps Lock indicator light into a status light for your AI agents. It flickers while the agent is thinking, stays on when the agent is done and blinks twice when the agent needs you.
 
 It never turns Caps Lock itself on, so your typing isn't affected.
 
@@ -13,7 +13,8 @@ It never turns Caps Lock itself on, so your typing isn't affected.
 
 ## Requirements
 
-- a MacBook with Apple silicon, for its built-in keyboard
+- a Mac with Apple silicon
+- a built-in keyboard or an external Apple keyboard with a Caps Lock light, such as a Magic Keyboard
 - macOS 26 or later
 - Claude and ChatGPT set to English
 
@@ -46,11 +47,12 @@ To hide the key icon, turn off Show menu bar icon. The light keeps working. To s
 
 | Light | Meaning |
 | --- | --- |
-| Pulses slowly | An agent is working |
-| Blinks twice, repeatedly | An agent is done or needs your answer |
+| Flickers, like a busy hard drive | An agent is working |
+| Stays on | An agent is done |
+| Blinks twice, repeatedly | An agent needs your answer |
 | Off | Nothing is happening |
 
-It doesn't blink for a finished answer if you're already in that app.
+It doesn't light up for a finished answer if you're already in that app.
 
 ## Privacy
 
@@ -64,9 +66,12 @@ To remove the hooks, delete the entries that contain `CapsPulse --hook`.
 
 ## Good to know
 
-- The light can only be on or off, so the pulse is made of very short flashes.
 - Apple doesn't document the way this app controls the light, so a macOS update could break it.
 - Only chats that are open on screen are followed.
+
+## Build
+
+`./build.sh` builds the app into `build/`. `./build.sh --install` also quits Caps Pulse, replaces the copy in the Applications folder and opens it. macOS will ask for Accessibility permission again.
 
 ## Contributing
 

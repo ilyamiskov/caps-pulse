@@ -38,8 +38,8 @@ struct AboutView: View {
     private var description: some View {
         VStack(alignment: .leading, spacing: 0) {
             paragraph("light.max", "Caps Pulse turns your Caps Lock indicator light "
-                + "into a status light for your AI agents. It pulses while the agent is thinking "
-                + "and blinks twice when the agent needs you.")
+                + "into a status light for your AI agents. It flickers while the agent is thinking, "
+                + "stays on when the agent is done and blinks twice when the agent needs you.")
             Divider().padding(.horizontal, 12)
             paragraph("lock.fill", "This app runs only on your Mac and does not collect any data. "
                 + "It goes online only to check for updates.")
