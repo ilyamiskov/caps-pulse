@@ -226,7 +226,7 @@ struct PanelView: View {
                 line
                 row("Show menu bar icon",
                     model.showInMenuBar ? nil
-                        : "To see this menu, open Caps Pulse again from Applications, Spotlight, or the Dock.") {
+                        : "Reopen Caps Pulse to see this menu again.") {
                     toggle("Show menu bar icon", model.showInMenuBar, actions.toggleMenuBar)
                 }
                 line
@@ -247,7 +247,7 @@ struct PanelView: View {
                     .disabled(model.testing)
                 }
                 line
-                row("Light source") {
+                row("Light source", compact: true) {
                     Picker("Light source", selection: Binding(
                         get: { model.lightSource },
                         set: { if $0 != model.lightSource { actions.setLightSource($0) } })) {
@@ -261,19 +261,19 @@ struct PanelView: View {
                     .accessibilityLabel("Light source")
                 }
                 line
-                row("Thinking") {
+                row("Thinking", compact: true) {
                     toggle("Thinking", model.signalThinking, actions.toggleSignalThinking)
                 }
                 line
-                row("Needs an answer") {
+                row("Needs an answer", compact: true) {
                     toggle("Needs an answer", model.signalWaiting, actions.toggleSignalWaiting)
                 }
                 line
-                row("Finished") {
+                row("Finished", compact: true) {
                     toggle("Finished", model.signalFinished, actions.toggleSignalFinished)
                 }
                 line
-                row("Blink pattern") {
+                row("Blink pattern", compact: true) {
                     Picker("Blink pattern", selection: Binding(
                         get: { model.blinkCount },
                         set: { if $0 != model.blinkCount { actions.setBlinkCount($0) } })) {
@@ -288,7 +288,7 @@ struct PanelView: View {
                     .accessibilityLabel("Blink pattern")
                 }
                 line
-                row("Flash length") {
+                row("Flash length", compact: true) {
                     HStack(spacing: 8) {
                         Text("\(Int((model.blinkLength * 1000).rounded())) ms")
                             .monospacedDigit()
@@ -305,7 +305,7 @@ struct PanelView: View {
                     }
                 }
                 line
-                row("Pause") {
+                row("Pause", compact: true) {
                     HStack(spacing: 8) {
                         Text(String(format: "%.1f s", model.blinkPause))
                             .monospacedDigit()
@@ -413,6 +413,7 @@ struct PanelView: View {
 
     private func row<Control: View>(_ name: String, _ help: String? = nil,
                                     progress: Double? = nil,
+                                    compact: Bool = false,
                                     @ViewBuilder _ control: () -> Control) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -430,9 +431,9 @@ struct PanelView: View {
             Spacer(minLength: 0)
             control()
         }
-        .frame(minHeight: 24)       // as tall as a button, so every one-line row is 40
+        .frame(minHeight: compact ? 22 : 24)       // as tall as a button; 40 tall, 32 when compact
         .padding(.horizontal, 12)
-        .padding(.vertical, help == nil ? 8 : 10)
+        .padding(.vertical, compact ? 5 : (help == nil ? 8 : 10))
     }
 
     /// Click it, then press the new combination. Escape or another click cancels.

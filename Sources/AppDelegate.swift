@@ -336,8 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// From the Dock menu, which is still closing when the action runs.
     @objc private func showSettings() {
-        statusItem.isVisible = true
-        DispatchQueue.main.async { [weak self] in self?.openMenu() }
+        revealMenu()
     }
 
     /// The open menu hangs from the icon, so the icon stays until it closes.
