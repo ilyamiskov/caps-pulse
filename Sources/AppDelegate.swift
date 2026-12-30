@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The launch event is only available while launching.
+        let loginLaunch = Self.isLoginItemLaunch(NSAppleEventManager.shared().currentAppleEvent)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = MenuIcon.make()
 
@@ -78,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                               found: { [weak self] in self?.announce($0) })
         self.updates = updates
         setUpMenu()
+        // At login, a hidden icon stays hidden; opening the app by hand brings it back.
+        if !showInMenuBar && !loginLaunch { revealMenu() }
         updates.start()
 
         for number in [SIGTERM, SIGINT, SIGHUP] {
@@ -108,12 +112,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// Clicking the Dock icon, or opening the app again, opens the menu in the
     /// menu bar. A hidden icon comes back for as long as the menu is open.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        // Not through the main queue: the open menu would hold it up, and the
-        // light and the menu itself would stop updating.
+        revealMenu()
+        return false
+    }
+
+    /// Shows the icon, then opens the menu from it. macOS needs a moment to
+    /// place an icon that was hidden before the menu can hang from it.
+    private func revealMenu() {
         let hidden = !statusItem.isVisible
         statusItem.isVisible = true
+        // Not through the main queue: the open menu would hold it up, and the
+        // light and the menu itself would stop updating.
         perform(#selector(openMenu), with: nil, afterDelay: hidden ? 0.3 : 0)   // macOS places it first
-        return false
+    }
+
+    /// Whether macOS opened the app at login, with no one asking for it.
+    private static func isLoginItemLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event,
+              event.eventID == kAEOpenApplication,
+              let data = event.paramDescriptor(forKeyword: keyAEPropData) else { return false }
+        // AppKit does not export kAELaunchedAsLogInItem, so its OSType is spelled out.
+        let launchedAsLoginItem: OSType = 0x6C6F6769      // 'logi'
+        return data.enumCodeValue == launchedAsLoginItem
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -314,6 +334,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateMenuBarIcon()         // in case the menu didn't open
     }
 
+    /// From the Dock menu, which is still closing when the action runs.
+    @objc private func showSettings() {
+        statusItem.isVisible = true
+        DispatchQueue.main.async { [weak self] in self?.openMenu() }
+    }
+
     /// The open menu hangs from the icon, so the icon stays until it closes.
     @objc private func updateMenuBarIcon() {
         statusItem.isVisible = showInMenuBar || menuIsOpen
@@ -385,6 +411,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         // The short menus of the Dock icon and the app itself.
         menu.removeAllItems()
+        add(menu, "Show Settings…", #selector(showSettings))
+        menu.addItem(.separator())
         add(menu, "Check for Updates…", #selector(checkForUpdates))
         add(menu, "About Caps Pulse", #selector(showAbout))
         add(menu, "Connect Apps…", #selector(showSetup))

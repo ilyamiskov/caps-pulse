@@ -225,7 +225,8 @@ struct PanelView: View {
                 }
                 line
                 row("Show menu bar icon",
-                    model.showInMenuBar ? nil : "To see this menu, open Caps Pulse again.") {
+                    model.showInMenuBar ? nil
+                        : "To see this menu, open Caps Pulse again from Applications, Spotlight, or the Dock.") {
                     toggle("Show menu bar icon", model.showInMenuBar, actions.toggleMenuBar)
                 }
                 line
