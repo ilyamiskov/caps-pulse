@@ -23,6 +23,13 @@ final class PanelModel: ObservableObject {
     @Published var launchAtLogin = false
     @Published var showInDock = false
     @Published var showInMenuBar = true
+    @Published var lightSource: LightSource = .caps
+    @Published var signalThinking = true
+    @Published var signalWaiting = true
+    @Published var signalFinished = true
+    @Published var blinkCount = 2
+    @Published var blinkLength = 0.15      // seconds
+    @Published var blinkPause = 1.2        // seconds
     @Published var automaticUpdates = true
     @Published var newVersion: String?     // when there is one to download
 }
@@ -33,6 +40,13 @@ struct PanelActions {
     var changeShortcut: () -> Void
     var stopBlinking: () -> Void
     var test: (Pulser.Mode) -> Void
+    var setLightSource: (LightSource) -> Void
+    var toggleSignalThinking: () -> Void
+    var toggleSignalWaiting: () -> Void
+    var toggleSignalFinished: () -> Void
+    var setBlinkCount: (Int) -> Void
+    var setBlinkLength: (Double) -> Void
+    var setBlinkPause: (Double) -> Void
     var toggleLogin: () -> Void
     var toggleDock: () -> Void
     var toggleMenuBar: () -> Void
@@ -231,6 +245,81 @@ struct PanelView: View {
                     .fixedSize()            // never cut off a button's name
                     .disabled(model.testing)
                 }
+                line
+                row("Light source") {
+                    Picker("Light source", selection: Binding(
+                        get: { model.lightSource },
+                        set: { if $0 != model.lightSource { actions.setLightSource($0) } })) {
+                        Text("Caps").tag(LightSource.caps)
+                        Text("Keyboard").tag(LightSource.backlight)
+                        Text("Both").tag(LightSource.both)
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .accessibilityLabel("Light source")
+                }
+                line
+                row("Thinking") {
+                    toggle("Thinking", model.signalThinking, actions.toggleSignalThinking)
+                }
+                line
+                row("Needs an answer") {
+                    toggle("Needs an answer", model.signalWaiting, actions.toggleSignalWaiting)
+                }
+                line
+                row("Finished") {
+                    toggle("Finished", model.signalFinished, actions.toggleSignalFinished)
+                }
+                line
+                row("Blink pattern") {
+                    Picker("Blink pattern", selection: Binding(
+                        get: { model.blinkCount },
+                        set: { if $0 != model.blinkCount { actions.setBlinkCount($0) } })) {
+                        Text("1").tag(1)
+                        Text("2").tag(2)
+                        Text("3").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Blink pattern")
+                }
+                line
+                row("Flash length") {
+                    HStack(spacing: 8) {
+                        Text("\(Int((model.blinkLength * 1000).rounded())) ms")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Flash length")
+                            .accessibilityValue("\(Int((model.blinkLength * 1000).rounded())) milliseconds")
+                        Stepper("Flash length", value: Binding(
+                            get: { model.blinkLength },
+                            set: { actions.setBlinkLength(Self.rounded($0)) }),
+                            in: LightOptions.blinkLengthRange, step: 0.05)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Flash length")
+                    }
+                }
+                line
+                row("Pause") {
+                    HStack(spacing: 8) {
+                        Text(String(format: "%.1f s", model.blinkPause))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Pause")
+                            .accessibilityValue(String(format: "%.1f seconds", model.blinkPause))
+                        Stepper("Pause", value: Binding(
+                            get: { model.blinkPause },
+                            set: { actions.setBlinkPause(Self.rounded($0)) }),
+                            in: LightOptions.blinkPauseRange, step: 0.1)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Pause")
+                    }
+                }
             }
 
             title("Updates")
@@ -380,6 +469,11 @@ struct PanelView: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
+    }
+
+    /// Stepping adds binary noise; two decimals keep the stored seconds clean.
+    private static func rounded(_ value: Double) -> Double {
+        (value * 100).rounded() / 100
     }
 }
 

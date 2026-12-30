@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var lastToggle = Date.distantPast
     private var showInDock = false
     private var showInMenuBar = true
+    private var lightOptions = LightOptions()
     private var shortcut: Shortcut?
     private var updates: Updates?
     private var updateAnswer: Updates.Answer?       // to a check you asked for
@@ -57,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if let value = saved.object(forKey: "turnedOn") as? Bool { turnedOn = value }
         showInDock = saved.bool(forKey: "showInDock")
         if let value = saved.object(forKey: "showInMenuBar") as? Bool { showInMenuBar = value }
+        lightOptions = LightOptions.load()
+        pulser.setOptions(lightOptions)
         updateMenuBarIcon()
         statusItem.button?.appearsDisabled = !turnedOn
 
@@ -214,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func updateLight(instantly: Bool = false) {
         let finished = self.finished, asking = self.asking
-        let mode: Pulser.Mode = !asking.isEmpty || !finished.isEmpty ? .waiting : (thinking ? .thinking : .off)
+        let mode = lightOptions.mode(asking: !asking.isEmpty, finished: !finished.isEmpty, thinking: thinking)
         // Turning the app on takes effect at once, without the fade.
         let fresh = Date().timeIntervalSince(turnedOnAt) < 1
         pulser.setMode(testMode ?? mode, instantly: instantly || fresh)
@@ -232,6 +235,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    // MARK: Light settings
+
+    /// Applies a change to the settings, then saves and plays it.
+    private func changeLight(_ change: (inout LightOptions) -> Void) {
+        change(&lightOptions)
+        commitLight()
+    }
+
+    private func commitLight() {
+        lightOptions = lightOptions.normalized()
+        lightOptions.save()
+        pulser.setOptions(lightOptions)
+        refreshPanel()
+        fitPanel()
+        updateLight()
+    }
+
     // MARK: Menu
 
     /// A real menu, so its look and behavior are the system's own. The controls
@@ -242,6 +262,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             changeShortcut: { [weak self] in self?.changeShortcut() },
             stopBlinking: { [weak self] in self?.stopBlinking() },
             test: { [weak self] in self?.test($0) },
+            setLightSource: { [weak self] source in self?.changeLight { $0.source = source } },
+            toggleSignalThinking: { [weak self] in self?.changeLight { $0.signalThinking.toggle() } },
+            toggleSignalWaiting: { [weak self] in self?.changeLight { $0.signalWaiting.toggle() } },
+            toggleSignalFinished: { [weak self] in self?.changeLight { $0.signalFinished.toggle() } },
+            setBlinkCount: { [weak self] count in self?.changeLight { $0.blinkCount = count } },
+            setBlinkLength: { [weak self] length in self?.changeLight { $0.blinkLength = length } },
+            setBlinkPause: { [weak self] pause in self?.changeLight { $0.blinkPause = pause } },
             toggleLogin: { [weak self] in self?.toggleLogin() },
             toggleDock: { [weak self] in self?.toggleDock() },
             toggleMenuBar: { [weak self] in self?.toggleMenuBar() },
@@ -312,6 +339,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
         model.showInMenuBar = showInMenuBar
+        model.lightSource = lightOptions.source
+        model.signalThinking = lightOptions.signalThinking
+        model.signalWaiting = lightOptions.signalWaiting
+        model.signalFinished = lightOptions.signalFinished
+        model.blinkCount = lightOptions.blinkCount
+        model.blinkLength = lightOptions.blinkLength
+        model.blinkPause = lightOptions.blinkPause
         model.automaticUpdates = updates?.isAutomatic ?? true
         model.newVersion = updates?.available
     }
