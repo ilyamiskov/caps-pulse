@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func updateLight(instantly: Bool = false) {
         let finished = self.finished, asking = self.asking
-        let mode: Pulser.Mode = !asking.isEmpty || !finished.isEmpty ? .attention : (thinking ? .thinking : .off)
+        let mode: Pulser.Mode = !asking.isEmpty || !finished.isEmpty ? .waiting : (thinking ? .thinking : .off)
         // Turning the app on takes effect at once, without the fade.
         let fresh = Date().timeIntervalSince(turnedOnAt) < 1
         pulser.setMode(testMode ?? mode, instantly: instantly || fresh)

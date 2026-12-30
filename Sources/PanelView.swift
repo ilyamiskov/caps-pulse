@@ -226,7 +226,7 @@ struct PanelView: View {
                 row("Test", "Plays for 8 seconds.", progress: model.testing ? model.testProgress : nil) {
                     HStack(spacing: 6) {
                         Button("Thinking") { actions.test(.thinking) }
-                        Button("Waiting") { actions.test(.attention) }
+                        Button("Waiting") { actions.test(.waiting) }
                     }
                     .fixedSize()            // never cut off a button's name
                     .disabled(model.testing)
