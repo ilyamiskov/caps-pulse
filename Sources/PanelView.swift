@@ -18,6 +18,8 @@ final class PanelModel: ObservableObject {
     @Published var finished: [String] = []     // agents that are done
     @Published var asking: [String] = []       // agents waiting for an answer
     @Published var apps: [AppRow] = []
+    @Published var t3Connected = false
+    @Published var t3Message = "Open T3 Code to connect."
     @Published var testing = false
     @Published var testProgress = 0.0      // 0 to 1
     @Published var launchAtLogin = false
@@ -39,6 +41,7 @@ struct PanelActions {
     var checkForUpdates: () -> Void
     var toggleAutomaticUpdates: () -> Void
     var download: () -> Void
+    var connectT3: () -> Void
     var setUp: () -> Void
     var about: () -> Void
     var quit: () -> Void
@@ -273,6 +276,18 @@ struct PanelView: View {
                 .padding(.leading, 10)      // real icons have clear space around them
                 .padding(.trailing, 12)
                 .padding(.vertical, 8)      // as tall as the rows with a switch
+            }
+            line
+            row("T3 Code", model.turnedOn ? model.t3Message : "Caps Pulse is paused.") {
+                if model.t3Connected && model.turnedOn {
+                    Label("Connected", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button("Connect", action: actions.connectT3)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.turnedOn)
+                        .accessibilityLabel("Connect T3 Code")
+                }
             }
         }
     }

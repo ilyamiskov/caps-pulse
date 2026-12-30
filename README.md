@@ -8,6 +8,7 @@ It never turns Caps Lock itself on, so your typing isn't affected.
 
 ## Works with
 
+- T3 Code for Mac, including Nightly, with the local v2 state database
 - Claude and ChatGPT apps for Mac
 - Claude Code and Codex in Terminal or a code editor
 
@@ -51,6 +52,8 @@ To hide the key icon, turn off Show menu bar icon. The light keeps working. To s
 | Off | Nothing is happening |
 
 It doesn't blink for a finished answer if you're already in that app.
+
+The T3 Code row in the menu shows Connected once Caps Pulse can read the local session state. Click Connect to open T3 Code or retry. Running installations connect automatically. Caps Pulse reads run and request status from the local database once per second. Returning to T3 clears its completion alert.
 
 ## Privacy
 

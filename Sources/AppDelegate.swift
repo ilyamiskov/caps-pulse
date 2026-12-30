@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var signals: [DispatchSourceSignal] = []
     private var timer: Timer?
     private var code = TerminalAgents.Status()
+    private var t3 = T3Code()
+    private var t3Generation = 0
+    private var lastT3Check = Date.distantPast
     private var testMode: Pulser.Mode?
     private let model = PanelModel()
     private let statusMenu = NSMenu()
@@ -134,11 +137,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard !checkingCode, Date().timeIntervalSince(lastCodeCheck) >= 0.25 else { return }
         lastCodeCheck = Date()
         checkingCode = true
+        let pollT3 = Date().timeIntervalSince(lastT3Check) >= 1
+        let running = pollT3 && !NSRunningApplication.runningApplications(withBundleIdentifier: T3Code.bundleID).isEmpty
+        let previous = t3.snapshot.active
+        let generation = t3Generation
+        if pollT3 { lastT3Check = Date() }
         watchQueue.async {
+            let t3Status = running ? T3Code.read(previous: previous) : nil
             let latest = TerminalAgents.status()
             DispatchQueue.main.async {
                 self.checkingCode = false
                 guard self.turnedOn else { return }
+                if pollT3, self.t3Generation == generation {
+                    self.showT3Status(running: running, snapshot: t3Status)
+                    if !running {
+                        self.t3 = T3Code()
+                    } else if let t3Status {
+                        self.t3.update(t3Status, inFront: Self.frontApp == T3Code.bundleID)
+                    }
+                }
                 var status = latest
                 let seen = status.finished.filter { Self.isLooking(at: $0, in: front) }
                 if !seen.isEmpty {
@@ -153,6 +170,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
                 self.code = status
                 self.updateLight()
+            }
+        }
+    }
+
+    private func showT3Status(running: Bool, snapshot: T3Code.Snapshot?) {
+        if !running && !model.t3Connected { return }
+        let message: String
+        if let snapshot {
+            if !snapshot.requests.isEmpty { message = "Waiting for your answer." }
+            else if !snapshot.active.isEmpty { message = "Session active." }
+            else { message = "Ready for a session." }
+        } else {
+            message = running ? "Local session data unavailable." : "Open T3 Code to connect."
+        }
+        if model.t3Connected != (snapshot != nil) { model.t3Connected = snapshot != nil }
+        if model.t3Message != message {
+            model.t3Message = message
+            if menuIsOpen { DispatchQueue.main.async { self.fitPanel() } }
+        }
+    }
+
+    private func connectT3() {
+        lastT3Check = .distantPast
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: T3Code.bundleID).isEmpty {
+            checkCode(Self.frontApp)
+            return
+        }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: T3Code.bundleID) else {
+            model.t3Message = "T3 Code could not be found."
+            fitPanel()
+            return
+        }
+        NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, error in
+            if error != nil {
+                DispatchQueue.main.async {
+                    self.model.t3Message = "Could not open T3 Code."
+                    self.fitPanel()
+                }
             }
         }
     }
@@ -182,12 +237,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private var asking: [String] {
         agents.filter { $0.asking }.map { $0.agent.name }
+            + (t3.asking ? ["T3 Code"] : [])
             + TerminalAgent.all.filter { code.asking.contains($0.prefix) }.map { $0.name }
     }
-    private var thinking: Bool { agents.contains { $0.thinking } || code.working }
+    private var thinking: Bool { agents.contains { $0.thinking } || code.working || !t3.snapshot.active.isEmpty }
     private var finished: [String] {
         var names = agents.filter { $0.finished }.map { $0.agent.name }
         names += TerminalAgent.all.filter { code.finished.contains($0.prefix) }.map { $0.name }
+        if t3.finished { names.append("T3 Code") }
         return names
     }
 
@@ -255,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             download: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.updates?.openPage() }
             },
+            connectT3: { [weak self] in self?.connectT3() },
             setUp: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showSetup() }
             },
@@ -380,6 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         UserDefaults.standard.set(turnedOn, forKey: "turnedOn")
         statusItem.button?.appearsDisabled = !turnedOn
         agents.forEach { $0.reset() }
+        t3Generation += 1
+        t3 = T3Code()
         code = TerminalAgents.Status()
         if turnedOn { watchQueue.async { TerminalAgents.clearAllWaiting() } }
         testMode = nil
@@ -503,6 +563,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func stopBlinking() {
         agents.forEach { $0.markSeen() }
+        t3Generation += 1
+        t3.markSeen()
         code.finished = []
         code.asking = []
         watchQueue.async { TerminalAgents.clearAllWaiting() }
