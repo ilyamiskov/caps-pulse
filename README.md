@@ -2,7 +2,7 @@
 
 # Caps Pulse
 
-Caps Pulse turns your Caps Lock indicator light into a status light for your AI agents. It pulses while the agent is thinking and blinks twice when the agent needs you.
+Caps Pulse turns a light on your MacBook keyboard into a status light for your AI agents. It can use the Caps Lock indicator, the keyboard backlight, or both. By default, it pulses while the agent is thinking and blinks twice when the agent needs you.
 
 It never turns Caps Lock itself on, so your typing isn't affected.
 
@@ -42,15 +42,28 @@ You can read [install.sh](install.sh) first to see what it does. You still conne
 
 Click the key icon in the menu bar for the settings. `⌃⌥L` turns Caps Pulse on and off in any app, and you can change that shortcut in the menu.
 
-To hide the key icon, turn off Show menu bar icon. The light keeps working. To see the menu again, open Caps Pulse from the Applications folder.
+To hide the key icon, turn off Show menu bar icon. The light keeps working. To get the menu back, open Caps Pulse again from Applications, Spotlight, or the Dock.
+
+By default:
 
 | Light | Meaning |
 | --- | --- |
 | Pulses slowly | An agent is working |
-| Blinks twice, repeatedly | An agent is done or needs your answer |
+| Blinks 2 times, repeatedly | An agent is finished or needs an answer |
 | Off | Nothing is happening |
 
 It doesn't blink for a finished answer if you're already in that app.
+
+### Light settings
+
+The Light section of the key icon menu holds the light settings:
+
+- Light source: Caps (the Caps Lock indicator), Keyboard (the keyboard backlight), or Both.
+- Thinking, Needs an answer, Finished: turn one off and Caps Pulse stays dark for that state.
+- Blink pattern: 1, 2 or 3 flashes. Needs an answer and Finished use it.
+- Flash length and Pause: how long each flash lasts, and how long the light waits before the blinks repeat.
+
+The Keyboard and Both options use a private, undocumented macOS feature. While Caps Pulse shows a status on the backlight, it takes over keyboard brightness and turns off automatic keyboard brightness. It restores your original brightness and automatic brightness when the status ends, when you change the light source, or when Caps Pulse quits. If the backlight isn't available, Caps Pulse uses the Caps Lock light instead.
 
 ## Privacy
 
@@ -64,8 +77,8 @@ To remove the hooks, delete the entries that contain `CapsPulse --hook`.
 
 ## Good to know
 
-- The light can only be on or off, so the pulse is made of very short flashes.
-- Apple doesn't document the way this app controls the light, so a macOS update could break it.
+- The Caps Lock light can only be on or off, so its pulse is made of very short flashes. The keyboard backlight dims smoothly instead.
+- Apple doesn't document the way this app controls the Caps Lock light or the keyboard backlight, so a macOS update could break either.
 - Only chats that are open on screen are followed.
 
 ## Contributing
