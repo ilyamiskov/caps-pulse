@@ -289,7 +289,7 @@ struct PanelView: View {
         if app.connected {
             Button(action: actions.setUp) {
                 HStack(spacing: 5) {
-                    Text("Connected").foregroundStyle(.secondary)
+                    Text(app.name == TerminalAgent.hermes.name ? "Hook received" : "Connected").foregroundStyle(.secondary)
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
                 .frame(height: 24)          // easier to hit than the text alone

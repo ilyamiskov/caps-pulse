@@ -27,7 +27,13 @@ struct TerminalAgent: Sendable {
         timeouts: ["UserPromptSubmit": 5, "PostToolUse": 5, "PermissionRequest": 5, "Stop": 5,
                    "Interrupt": 2, "SessionEnd": 2])
 
-    static let all = [claudeCode, codex]
+    // Hermes uses YAML and its own first-use hook consent. Provide an explicit
+    // setup snippet instead of rewriting YAML or approving hooks on its behalf.
+    static let hermes = TerminalAgent(
+        name: "Hermes", prefix: "hermes", folder: ".hermes", settingsFile: "config.yaml",
+        arguments: "--hook --hermes", timeouts: [:])
+
+    static let all = [claudeCode, codex, hermes]
 }
 
 enum TerminalAgents {
@@ -47,6 +53,10 @@ enum TerminalAgents {
         let input = FileHandle.standardInput.readDataToEndOfFile()
         guard let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let event = json["hook_event_name"] as? String else { return }
+        if CommandLine.arguments.contains("--hermes") {
+            HermesHooks.handle(json, in: sessions)
+            return
+        }
         if isCodex, event == "Stop" { print("{}") }          // Codex expects an answer here
         guard json["agent_id"] == nil,                       // ignore subagents
               let session = json["session_id"] as? String else { return }
@@ -75,10 +85,13 @@ enum TerminalAgents {
         var working = false
         var asking: [String] = []        // prefixes of agents waiting for an answer
         var finished: [String] = []      // prefixes of agents with an unseen finished turn
+        var hermesWorking = false
+        var hermesObserved = false       // proof of a received hook, not an AX permission
     }
 
     static func status() -> Status {
         var status = Status()
+        status.hermesObserved = FileManager.default.fileExists(atPath:sessions.appendingPathComponent(".hermes-hook-received").path)
         for (file, state, date) in markers() {
             let age = Date().timeIntervalSince(date)
             let prefix = String(file.lastPathComponent.prefix { $0 != "_" })
@@ -87,7 +100,11 @@ enum TerminalAgents {
                 if age < 3600, !status.asking.contains(prefix) { status.asking.append(prefix) }
             case "finished":
                 if !status.finished.contains(prefix) { status.finished.append(prefix) }
-            default: if age < staleAfter { status.working = true }
+            default:
+                if age < staleAfter {
+                    status.working = true
+                    if prefix == TerminalAgent.hermes.prefix { status.hermesWorking = true }
+                }
             }
         }
         return status
@@ -108,7 +125,10 @@ enum TerminalAgents {
     }
 
     /// For starting fresh.
-    static func clearAllWaiting() { clearWaiting(TerminalAgent.all.map { $0.prefix }) }
+    static func clearAllWaiting() {
+        let agents = CommandLine.arguments.contains("--hermes-only") ? [TerminalAgent.hermes] : TerminalAgent.all
+        clearWaiting(agents.map { $0.prefix })
+    }
 
     private static func markers() -> [(URL, String, Date)] {
         let files = (try? FileManager.default.contentsOfDirectory(
@@ -135,7 +155,20 @@ enum TerminalAgents {
             try? files.removeItem(at: link)
             try? files.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: program))
         }
-        for agent in TerminalAgent.all { connect(agent) }
+        // Optional per-launch selection for Hermes-only installations. It does
+        // not remove or alter previously installed hooks.
+        if CommandLine.arguments.contains("--hermes-only") { return }
+        for agent in TerminalAgent.all where agent.prefix != TerminalAgent.hermes.prefix { connect(agent) }
+    }
+
+    static var hermesConfiguration: String {
+        HermesHooks.configuration(executable: support.appendingPathComponent("CapsPulse"))
+    }
+
+    static var usesHermes: Bool {
+        FileManager.default.fileExists(atPath: home.appendingPathComponent(TerminalAgent.hermes.folder).path) ||
+            FileManager.default.fileExists(atPath: "/Applications/Hermes.app") ||
+            FileManager.default.fileExists(atPath: home.appendingPathComponent("Applications/Hermes.app").path)
     }
 
     /// Adds the hooks to the agent's settings and leaves everything else in them

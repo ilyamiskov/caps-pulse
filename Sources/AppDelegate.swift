@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let pulser = Pulser()
-    private let agents = [AgentTracker(.claude), AgentTracker(.chatGPT)]
+    private let agents = CommandLine.arguments.contains("--hermes-only") ? [] : [AgentTracker(.claude), AgentTracker(.chatGPT)]
     private let watchQueue = DispatchQueue(label: "caps-pulse.watch", qos: .utility)
     private var statusItem: NSStatusItem!
     private var signals: [DispatchSourceSignal] = []
@@ -140,6 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self.checkingCode = false
                 guard self.turnedOn else { return }
                 var status = latest
+                if CommandLine.arguments.contains("--hermes-only") {
+                    status.asking.removeAll { $0 != TerminalAgent.hermes.prefix }
+                    status.finished.removeAll { $0 != TerminalAgent.hermes.prefix }
+                    status.working = status.hermesWorking
+                }
                 let seen = status.finished.filter { Self.isLooking(at: $0, in: front) }
                 if !seen.isEmpty {
                     status.finished.removeAll { seen.contains($0) }
@@ -152,12 +157,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     self.watchQueue.async { TerminalAgents.clearWaiting(Array(gone)) }
                 }
                 self.code = status
+                if let index = self.model.apps.firstIndex(where: { $0.name == TerminalAgent.hermes.name }) {
+                    self.model.apps[index].connected = status.hermesObserved
+                }
                 self.updateLight()
             }
         }
     }
 
     private static func isLooking(at prefix: String, in front: String) -> Bool {
+        if prefix == TerminalAgent.hermes.prefix {
+            // A background Hermes gateway can have no visible client. Do not
+            // mark its response seen merely because an unrelated terminal is open.
+            return front == "com.nousresearch.hermes"
+        }
         if codeApps.contains(front) { return true }
         return (prefix == TerminalAgent.codex.prefix ? Agent.chatGPT : Agent.claude).owns(front)
     }
@@ -165,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// Whether any app is open that this terminal agent could be running in.
     /// Without one, whatever it was waiting for is over.
     private static func canRun(_ prefix: String) -> Bool {
+        if prefix == TerminalAgent.hermes.prefix { return true }  // gateway can run headless
         let app = prefix == TerminalAgent.codex.prefix ? Agent.chatGPT : Agent.claude
         return !app.running.isEmpty || NSWorkspace.shared.runningApplications.contains {
             codeApps.contains($0.bundleIdentifier ?? "")
@@ -203,6 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self.checkingAccess = false
                 self.connected = Set(found)
                 for index in self.model.apps.indices {
+                    if self.model.apps[index].name == TerminalAgent.hermes.name { continue }
                     let connected = found.contains(self.model.apps[index].name)
                     if self.model.apps[index].connected != connected {
                         self.model.apps[index].connected = connected
@@ -308,6 +323,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             AppRow(name: tracker.agent.name,
                    icon: tracker.agent.location.map { NSWorkspace.shared.icon(forFile: $0.path) },
                    connected: connected.contains(tracker.agent.name))
+        }
+        if TerminalAgents.usesHermes || CommandLine.arguments.contains("--hermes-only") {
+            let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.nousresearch.hermes")
+            model.apps.append(AppRow(name:TerminalAgent.hermes.name,
+                                     icon:app.map { NSWorkspace.shared.icon(forFile:$0.path) },
+                                     connected:code.hermesObserved))
         }
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock

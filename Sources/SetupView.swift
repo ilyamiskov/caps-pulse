@@ -28,7 +28,8 @@ struct SetupView: View {
     let openSettings: () -> Void
     let done: () -> Void
 
-    private let agents = [Agent.claude, Agent.chatGPT]
+    private let hermesOnly = CommandLine.arguments.contains("--hermes-only")
+    private let agents = CommandLine.arguments.contains("--hermes-only") ? [] : [Agent.claude, Agent.chatGPT]
     @State private var access: [String: Access] = [:]
 
     /// Apple has renamed this list twice.
@@ -67,13 +68,14 @@ struct SetupView: View {
             Text("Connect Your AI Apps")
                 .font(.system(size: 20, weight: .semibold))
                 .padding(.top, 12)
-            Text("Caps Pulse needs your permission to see when Claude or ChatGPT is working.")
+            Text(hermesOnly ? "Connect Hermes using its supported lifecycle hooks. No Accessibility permission is needed." : "Caps Pulse needs your permission to see when Claude or ChatGPT is working.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
 
+            if !hermesOnly {
             card {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     if index > 0 { Divider().padding(.horizontal, 12) }
@@ -100,15 +102,24 @@ struct SetupView: View {
             }
             .padding(.top, 12)
 
-            if usesCodex {
+            }
+            if !hermesOnly && usesCodex {
                 note("**Using Codex?** It asks you to trust new hooks once. Type **/hooks** in Codex, "
                     + "or open **Settings → Hooks** in ChatGPT, and trust the ones from Caps Pulse.")
+            }
+            if TerminalAgents.usesHermes || hermesOnly {
+                note("**Using Hermes?** Copy the hook configuration and merge it into the existing `hooks:` block in your Hermes profile’s config.yaml. Approve the hooks through Hermes when prompted. No accessibility permission is required for Hermes.")
+                Button("Copy Hermes hook configuration") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(TerminalAgents.hermesConfiguration, forType: .string)
+                }
+                .padding(.top, 8)
             }
             note("Caps Pulse only looks at the names of buttons, such as Stop and Allow. "
                 + "It never reads your conversations.")
 
             HStack {
-                Button("Open System Settings", action: openSettings)
+                if !hermesOnly { Button("Open System Settings", action: openSettings) }
                 Spacer()
                 Button("Done", action: done).keyboardShortcut(.defaultAction)
             }
@@ -121,6 +132,7 @@ struct SetupView: View {
         .frame(width: 440)
         .fixedSize()
         .task {
+            guard !hermesOnly else {return}
             while !Task.isCancelled {
                 let agents = self.agents
                 access = await Task.detached {
