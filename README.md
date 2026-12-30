@@ -9,7 +9,7 @@ It never turns Caps Lock itself on, so your typing isn't affected.
 ## Works with
 
 - Claude and ChatGPT apps for Mac
-- Claude Code and Codex in Terminal or a code editor
+- Claude Code, Codex and Cursor in Terminal or a code editor
 
 ## Requirements
 
@@ -58,7 +58,7 @@ Caps Pulse runs only on your Mac and does not collect any data.
 
 - It goes online only to check for updates. Once a day, and when you choose Check for Updates, it asks GitHub for the latest version and what’s new in it. You can turn the daily check off in the menu.
 - In Claude and ChatGPT, it looks for buttons such as Stop and Allow by their names. It does not read your conversations.
-- For Claude Code and Codex, it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, after saving a backup. They tell Caps Pulse when a turn starts, ends or needs you. It keeps no prompts or answers.
+- For Claude Code, Codex and Cursor, it adds hooks to `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`, after saving a backup. They tell Caps Pulse when a turn starts, ends or needs you. It keeps no prompts or answers. Cursor has no hook for a permission prompt, so the light does not blink while Cursor is waiting for Allow.
 
 To remove the hooks, delete the entries that contain `CapsPulse --hook`.
 

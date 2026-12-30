@@ -27,7 +27,15 @@ struct TerminalAgent: Sendable {
         timeouts: ["UserPromptSubmit": 5, "PostToolUse": 5, "PermissionRequest": 5, "Stop": 5,
                    "Interrupt": 2, "SessionEnd": 2])
 
-    static let all = [claudeCode, codex]
+    /// Cursor loads Claude Code hooks too, but names the events differently and
+    /// has no permission or interrupt hook. Native hooks keep Cursor working
+    /// when those Claude hooks are turned off.
+    static let cursor = TerminalAgent(
+        name: "Cursor", prefix: "cursor", folder: ".cursor", settingsFile: "hooks.json",
+        arguments: "--hook --cursor",
+        timeouts: ["beforeSubmitPrompt": 5, "postToolUse": 5, "stop": 5, "sessionEnd": 5])
+
+    static let all = [claudeCode, codex, cursor]
 }
 
 enum TerminalAgents {
@@ -43,24 +51,36 @@ enum TerminalAgents {
     // MARK: Called by the agents
 
     static func handleHook() {
-        let isCodex = CommandLine.arguments.contains("--codex")
         let input = FileHandle.standardInput.readDataToEndOfFile()
         guard let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let event = json["hook_event_name"] as? String else { return }
+        // Cursor also runs the Claude Code hooks, and names the events its own way.
+        let isCursor = CommandLine.arguments.contains("--cursor") || json["cursor_version"] != nil
+        let isCodex = !isCursor && CommandLine.arguments.contains("--codex")
         if isCodex, event == "Stop" { print("{}") }          // Codex expects an answer here
         guard json["agent_id"] == nil,                       // ignore subagents
-              let session = json["session_id"] as? String else { return }
+              let session = (json["session_id"] as? String) ?? (json["conversation_id"] as? String)
+        else { return }
         let safe = String(session.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(100))
         guard !safe.isEmpty else { return }
-        let prefix = isCodex ? TerminalAgent.codex.prefix : TerminalAgent.claudeCode.prefix
+        let prefix = isCursor ? TerminalAgent.cursor.prefix
+            : (isCodex ? TerminalAgent.codex.prefix : TerminalAgent.claudeCode.prefix)
         let file = sessions.appendingPathComponent("\(prefix)_\(safe)")
 
         let state: String
         switch event {
-        case "UserPromptSubmit", "PostToolUse": state = "working"
+        case "UserPromptSubmit", "PostToolUse", "beforeSubmitPrompt", "postToolUse":
+            state = "working"
         case "PermissionRequest": state = "asking"
         case "Stop", "StopFailure": state = "finished"
-        case "Interrupt", "SessionEnd":
+        case "stop":
+            // Cursor reports a stopped turn here. An abort is the user, not a finished answer.
+            if json["status"] as? String == "aborted" {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            state = "finished"
+        case "Interrupt", "SessionEnd", "sessionEnd":
             try? FileManager.default.removeItem(at: file)
             return
         default: return
@@ -141,6 +161,10 @@ enum TerminalAgents {
     /// Adds the hooks to the agent's settings and leaves everything else in them
     /// as it is. Settings that can't be understood are not touched.
     private static func connect(_ agent: TerminalAgent) {
+        if agent.prefix == TerminalAgent.cursor.prefix {
+            connectCursor(agent)
+            return
+        }
         let files = FileManager.default
         let folder = home.appendingPathComponent(agent.folder)
         var isFolder: ObjCBool = false
@@ -177,6 +201,45 @@ enum TerminalAgents {
             withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         else { return }
         // Written through any symlink, so a dotfiles setup stays intact.
+        try? data.write(to: settings.resolvingSymlinksInPath(), options: .atomic)
+    }
+
+    /// Cursor hooks are a flat list of commands, and the file carries a version.
+    private static func connectCursor(_ agent: TerminalAgent) {
+        let files = FileManager.default
+        let folder = home.appendingPathComponent(agent.folder)
+        var isFolder: ObjCBool = false
+        guard files.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { return }
+
+        let settings = folder.appendingPathComponent(agent.settingsFile)
+        var root: [String: Any] = [:]
+        if files.fileExists(atPath: settings.path) {
+            guard let data = try? Data(contentsOf: settings),
+                  !String(decoding: data, as: UTF8.self).contains(marker),
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            else { return }
+            root = json
+            let backup = folder.appendingPathComponent("hooks.before-caps-pulse.json")
+            if !files.fileExists(atPath: backup.path) {
+                do { try data.write(to: backup) } catch { return }
+            }
+        }
+        if root["version"] == nil { root["version"] = 1 }
+        guard root["hooks"] == nil || root["hooks"] is [String: Any] else { return }
+        var hooks = root["hooks"] as? [String: Any] ?? [:]
+
+        let place = "\"$HOME/Library/Application Support/Caps Pulse\""
+        let command = "cd \(place) 2>/dev/null && [ -x ./CapsPulse ] && ./CapsPulse \(agent.arguments) || true"
+        for (event, timeout) in agent.timeouts {
+            guard hooks[event] == nil || hooks[event] is [[String: Any]] else { return }
+            var list = hooks[event] as? [[String: Any]] ?? []
+            list.append(["command": command, "timeout": timeout])
+            hooks[event] = list
+        }
+        root["hooks"] = hooks
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        else { return }
         try? data.write(to: settings.resolvingSymlinksInPath(), options: .atomic)
     }
 }
