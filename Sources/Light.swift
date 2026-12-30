@@ -49,13 +49,15 @@ final class CapsLight {
     }
 }
 
-/// Plays the two signals. The light only knows on and off, so the pulse is made
+/// Plays the two signals. The light only knows on and off, so brightness is made
 /// from very short flashes: the closer together they are, the brighter it looks.
+/// The Caps Lock LED has one color, so the range is brightness, from a faint
+/// glow up to the full light.
 final class Pulser {
     enum Mode {
         case off
         case thinking    // smooth pulse
-        case attention   // two blinks, a pause, repeat
+        case attention   // two soft blinks, a pause, repeat
     }
 
     private let light = CapsLight()
@@ -64,21 +66,22 @@ final class Pulser {
     private var skipFades = false
     private var running = false
 
-    private let pulse = 1.6           // seconds per pulse
-    private let blink = 0.15          // seconds per blink, and between the two
-    private let pause = 1.2           // seconds between pairs of blinks
+    private let pulse = 2.1           // seconds per pulse
+    private let blink = 0.34          // seconds for one blink to rise and fall
+    private let gap = 0.18            // dark time between the two blinks
+    private let pause = 1.35          // seconds between pairs of blinks
     private let beat = 0.0167         // seconds per on/off cycle
     private let topBeat = 0.022       // the slowest beat near a full-power peak
 
     /// Share of full power at the bottom of the pulse. Any lower needs slower
     /// flashes, which start to show.
-    private let lowest = 0.25
+    private let lowest = 0.18
 
     /// Turning on and off may go dimmer than the pulse, because it passes
     /// through those levels only once.
-    private let faintest = 0.12
-    private let fadeInTime = 0.6
-    private let fadeOutTime = 0.5
+    private let faintest = 0.05
+    private let fadeInTime = 0.95
+    private let fadeOutTime = 1.35
 
     private var shortest = 0.004      // shortest flash the keyboard manages
 
@@ -114,7 +117,7 @@ final class Pulser {
     func shutDown() {
         lock.lock()
         mode = .off
-        let deadline = Date().addingTimeInterval(1)
+        let deadline = Date().addingTimeInterval(2)
         while running { if !lock.wait(until: deadline) { break } }
         lock.unlock()
         light.set(.auto)
@@ -194,16 +197,51 @@ final class Pulser {
 
             var level = faint
 
+            func ease(_ t: Double) -> Double {
+                let x = min(max(t, 0), 1)
+                return x * x * (3 - 2 * x)
+            }
+
+            /// Moves from one brightness to another. Below the faintest glow the
+            /// light stays dark, so the end of a fade is a last dim flash, not a cut.
+            func fade(from: Double, to: Double, duration: Double, holding: Mode) {
+                let begun = Self.now()
+                while Self.now() - begun < duration, currentMode() == holding, fadesAllowed() {
+                    level = from + (to - from) * ease((Self.now() - begun) / duration)
+                    if level < faintest {
+                        write(false)
+                        Self.sleep(until: Self.now() + 0.012)
+                    } else {
+                        cycle(level)
+                    }
+                }
+                level = to
+            }
+
             /// Fades in to halfway up, where the pulse takes over at about the
             /// same speed. Returns the time that pulse would have begun.
             func fadeIn() -> Double {
-                let begun = Self.now()
-                let half = (dimmest + 1) / 2
-                while Self.now() - begun < fadeInTime, currentMode() == .thinking, fadesAllowed() {
-                    level = faint + (half - faint) * (Self.now() - begun) / fadeInTime
-                    cycle(level)
-                }
+                fade(from: 0, to: (dimmest + 1) / 2, duration: fadeInTime, holding: .thinking)
                 return Self.now() - pulse * 0.25
+            }
+
+            func fadeOut() {
+                fade(from: level, to: 0, duration: fadeOutTime, holding: .off)
+                write(false)
+            }
+
+            /// One blink rises from dark to full and falls back, so the waiting
+            /// signal shimmers instead of snapping on and off.
+            func attentionLevel(_ time: Double) -> Double {
+                let span = 2 * blink + gap + pause
+                let t = time.truncatingRemainder(dividingBy: span)
+                let hump: (Double) -> Double = { local in
+                    faint + (1 - faint) * sin(Double.pi * local / self.blink)
+                }
+                if t < blink { return hump(t) }
+                if t < blink + gap { return 0 }
+                if t < 2 * blink + gap { return hump(t - blink - gap) }
+                return 0
             }
 
             var playing = currentMode()
@@ -215,26 +253,33 @@ final class Pulser {
                     level = dimmest + (1 - dimmest) * wave
                     cycle(level)
                 } else {
-                    let t = time.truncatingRemainder(dividingBy: 3 * blink + pause)
-                    write(t < blink || (t >= 2 * blink && t < 3 * blink))
-                    Self.sleep(until: Self.now() + 0.01)
+                    level = attentionLevel(time)
+                    if level < faintest {
+                        write(false)
+                        Self.sleep(until: Self.now() + 0.012)
+                    } else {
+                        cycle(level)
+                    }
                 }
 
                 let wanted = currentMode()
                 if wanted != playing {
-                    if playing == .thinking {
-                        // Into blinking: swell to full, which becomes the first
-                        // blink. Into off: fade out, never cut off.
-                        let target = wanted == .attention ? 1 : faint
-                        let time = wanted == .attention ? 0.15 : fadeOutTime
-                        let begun = Self.now(), from = level
-                        while Self.now() - begun < time, currentMode() == wanted, fadesAllowed() {
-                            cycle(from + (target - from) * (Self.now() - begun) / time)
-                        }
+                    if wanted == .off {
+                        if fadesAllowed() { fadeOut() } else { write(false) }
+                    } else if playing == .thinking, wanted == .attention, fadesAllowed() {
+                        // Swell to full, which becomes the first blink.
+                        fade(from: level, to: 1, duration: 0.22, holding: .attention)
+                    } else if wanted == .thinking {
+                        write(false)
                     }
-                    if wanted != .attention { write(false) }
                     playing = wanted
-                    start = playing == .thinking ? fadeIn() : Self.now()
+                    if playing == .thinking {
+                        start = fadeIn()
+                    } else if playing == .attention, level > 0.9 {
+                        start = Self.now() - blink / 2      // already at the top of a blink
+                    } else {
+                        start = Self.now()
+                    }
                 }
             }
 

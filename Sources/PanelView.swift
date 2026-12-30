@@ -5,6 +5,7 @@ struct AppRow: Identifiable {
     let name: String
     var icon: NSImage?          // nil when the app isn't on this Mac
     var connected: Bool
+    var usesHooks = false       // Cursor connects by writing hooks, not Accessibility
     var id: String { name }
 }
 
@@ -40,6 +41,7 @@ struct PanelActions {
     var toggleAutomaticUpdates: () -> Void
     var download: () -> Void
     var setUp: () -> Void
+    var connectCursor: () -> Void
     var about: () -> Void
     var quit: () -> Void
 }
@@ -258,8 +260,8 @@ struct PanelView: View {
 
     // MARK: Pieces
 
-    /// The apps and whether Caps Pulse can see them. Both buttons open the
-    /// window that explains how to connect.
+    /// The apps and whether Caps Pulse can see them. Claude and ChatGPT open
+    /// the window that explains Accessibility. Cursor writes its hooks.
     private var connectSection: some View {
         card {
             ForEach(model.apps) { app in
@@ -287,18 +289,28 @@ struct PanelView: View {
 
     @ViewBuilder private func connectButton(_ app: AppRow) -> some View {
         if app.connected {
-            Button(action: actions.setUp) {
+            if app.usesHooks {
                 HStack(spacing: 5) {
                     Text("Connected").foregroundStyle(.secondary)
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
-                .frame(height: 24)          // easier to hit than the text alone
-                .contentShape(Rectangle())
+                .frame(height: 24)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(app.name) connected")
+            } else {
+                Button(action: actions.setUp) {
+                    HStack(spacing: 5) {
+                        Text("Connected").foregroundStyle(.secondary)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    .frame(height: 24)          // easier to hit than the text alone
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(app.name) connected")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(app.name) connected")
         } else {
-            Button("Connect", action: actions.setUp)
+            Button("Connect", action: app.usesHooks ? actions.connectCursor : actions.setUp)
                 .buttonStyle(.borderedProminent)
                 .frame(height: 24)          // keeps both kinds of rows equally tall
                 .accessibilityLabel("Connect \(app.name)")
