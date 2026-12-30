@@ -268,7 +268,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         lightOptions.save()
         pulser.setOptions(lightOptions)
         refreshPanel()
-        fitPanel()
         updateLight()
     }
 

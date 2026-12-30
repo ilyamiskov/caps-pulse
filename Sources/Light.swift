@@ -298,16 +298,28 @@ final class Pulser {
                 if !optionsUnchanged(version) { break }
             }
 
-            light.set(.auto)
-            backlight.end()
             lock.lock()
-            if mode == .off {
-                running = false
-                lock.broadcast()
-                lock.unlock()
-                return
+            let exiting = mode == .off
+            let source = self.options.source
+            lock.unlock()
+
+            if exiting {
+                light.set(.auto)
+                backlight.end()
+                lock.lock()
+                if mode == .off {
+                    running = false
+                    lock.broadcast()
+                    lock.unlock()
+                    return
+                }
+                lock.unlock()   // asked to start again in the meantime
+                continue
             }
-            lock.unlock()       // asked to start again in the meantime
+            // Only the settings changed: keep each output the new source still
+            // uses and release just the ones it no longer needs.
+            if source == .backlight { light.set(.auto) }
+            if source == .caps { backlight.end() }
         }
     }
 
