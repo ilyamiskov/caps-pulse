@@ -51,15 +51,15 @@ enum TerminalAgents {
     // MARK: Called by the agents
 
     static func handleHook() {
-        let input = FileHandle.standardInput.readDataToEndOfFile()
-        guard let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
-              let event = json["hook_event_name"] as? String else { return }
+        var input = FileHandle.standardInput.readDataToEndOfFile()
+        defer { input.resetBytes(in: 0..<input.count) }
+        guard let hook = HookFields.read(input), let event = hook.event else { return }
         // Cursor also runs the Claude Code hooks, and names the events its own way.
-        let isCursor = CommandLine.arguments.contains("--cursor") || json["cursor_version"] != nil
+        let isCursor = CommandLine.arguments.contains("--cursor") || hook.hasCursorVersion
         let isCodex = !isCursor && CommandLine.arguments.contains("--codex")
         if isCodex, event == "Stop" { print("{}") }          // Codex expects an answer here
-        guard json["agent_id"] == nil,                       // ignore subagents
-              let session = (json["session_id"] as? String) ?? (json["conversation_id"] as? String)
+        guard !hook.hasAgentId,                              // ignore subagents
+              let session = hook.session ?? hook.conversation
         else { return }
         let safe = String(session.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(100))
         guard !safe.isEmpty else { return }
@@ -75,7 +75,7 @@ enum TerminalAgents {
         case "Stop", "StopFailure": state = "finished"
         case "stop":
             // Cursor reports a stopped turn here. An abort is the user, not a finished answer.
-            if json["status"] as? String == "aborted" {
+            if hook.status == "aborted" {
                 try? FileManager.default.removeItem(at: file)
                 return
             }
@@ -146,8 +146,27 @@ enum TerminalAgents {
 
     /// Connects every agent that is in use on this Mac and isn't connected yet.
     static func connectAll() {
+        placeLink()
+        for agent in TerminalAgent.all { connect(agent) }
+    }
+
+    /// Puts the app link in place and writes this agent's hooks if they aren't there yet.
+    static func connectNow(_ agent: TerminalAgent) {
+        placeLink()
+        connect(agent)
+    }
+
+    /// True when the agent's settings already call Caps Pulse.
+    static func isConnected(_ agent: TerminalAgent) -> Bool {
+        let settings = home.appendingPathComponent(agent.folder)
+            .appendingPathComponent(agent.settingsFile)
+        guard let data = try? Data(contentsOf: settings) else { return false }
+        return String(decoding: data, as: UTF8.self).contains(marker)
+    }
+
+    /// A fixed place for the hooks to find the app, wherever it is.
+    private static func placeLink() {
         let files = FileManager.default
-        // A fixed place for the hooks to find the app, wherever it is.
         let link = support.appendingPathComponent("CapsPulse")
         guard let program = Bundle.main.executablePath else { return }
         try? files.createDirectory(at: support, withIntermediateDirectories: true)
@@ -155,7 +174,6 @@ enum TerminalAgents {
             try? files.removeItem(at: link)
             try? files.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: program))
         }
-        for agent in TerminalAgent.all { connect(agent) }
     }
 
     /// Adds the hooks to the agent's settings and leaves everything else in them
@@ -241,5 +259,253 @@ enum TerminalAgents {
             withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         else { return }
         try? data.write(to: settings.resolvingSymlinksInPath(), options: .atomic)
+    }
+}
+
+/// Only the fields needed to tell which session started or ended.
+/// Prompt, email, transcript and workspace are skipped and never kept.
+private struct HookFields {
+    var event: String?
+    var session: String?
+    var conversation: String?
+    var status: String?
+    var hasCursorVersion = false
+    var hasAgentId = false
+
+    static func read(_ data: Data) -> HookFields? {
+        var scan = Scan(data)
+        return scan.fields()
+    }
+
+    private struct Scan {
+        let data: Data
+        var i: Data.Index
+
+        init(_ data: Data) {
+            self.data = data
+            self.i = data.startIndex
+        }
+
+        mutating func fields() -> HookFields? {
+            skipSpace()
+            guard take(UInt8(ascii: "{")) else { return nil }
+            var hook = HookFields()
+            skipSpace()
+            if take(UInt8(ascii: "}")) { return hook }
+            while true {
+                skipSpace()
+                guard let key = string() else { return nil }
+                skipSpace()
+                guard take(UInt8(ascii: ":")) else { return nil }
+                skipSpace()
+                switch key {
+                case "hook_event_name":
+                    guard let value = string() else { return nil }
+                    hook.event = value
+                case "session_id":
+                    guard let value = string() else { return nil }
+                    hook.session = value
+                case "conversation_id":
+                    guard let value = string() else { return nil }
+                    hook.conversation = value
+                case "status":
+                    guard let value = string() else { return nil }
+                    hook.status = value
+                case "cursor_version":
+                    hook.hasCursorVersion = true
+                    guard skipValue() else { return nil }
+                case "agent_id":
+                    hook.hasAgentId = true
+                    guard skipValue() else { return nil }
+                default:
+                    guard skipValue() else { return nil }
+                }
+                skipSpace()
+                if take(UInt8(ascii: "}")) { return hook }
+                guard take(UInt8(ascii: ",")) else { return nil }
+            }
+        }
+
+        mutating func skipValue() -> Bool {
+            skipSpace()
+            guard i < data.endIndex else { return false }
+            switch data[i] {
+            case UInt8(ascii: "\""):
+                return skipString()
+            case UInt8(ascii: "{"):
+                return skipObject()
+            case UInt8(ascii: "["):
+                return skipArray()
+            case UInt8(ascii: "t"):
+                return takeLiteral("true")
+            case UInt8(ascii: "f"):
+                return takeLiteral("false")
+            case UInt8(ascii: "n"):
+                return takeLiteral("null")
+            default:
+                return skipNumber()
+            }
+        }
+
+        mutating func skipObject() -> Bool {
+            guard take(UInt8(ascii: "{")) else { return false }
+            skipSpace()
+            if take(UInt8(ascii: "}")) { return true }
+            while true {
+                skipSpace()
+                guard skipString() else { return false }
+                skipSpace()
+                guard take(UInt8(ascii: ":")) else { return false }
+                guard skipValue() else { return false }
+                skipSpace()
+                if take(UInt8(ascii: "}")) { return true }
+                guard take(UInt8(ascii: ",")) else { return false }
+            }
+        }
+
+        mutating func skipArray() -> Bool {
+            guard take(UInt8(ascii: "[")) else { return false }
+            skipSpace()
+            if take(UInt8(ascii: "]")) { return true }
+            while true {
+                guard skipValue() else { return false }
+                skipSpace()
+                if take(UInt8(ascii: "]")) { return true }
+                guard take(UInt8(ascii: ",")) else { return false }
+            }
+        }
+
+        mutating func string() -> String? {
+            guard take(UInt8(ascii: "\"")) else { return nil }
+            var bytes: [UInt8] = []
+            while i < data.endIndex {
+                let byte = data[i]
+                i = data.index(after: i)
+                if byte == UInt8(ascii: "\"") {
+                    return String(bytes: bytes, encoding: .utf8)
+                }
+                if byte == UInt8(ascii: "\\") {
+                    guard i < data.endIndex else { return nil }
+                    let escaped = data[i]
+                    i = data.index(after: i)
+                    switch escaped {
+                    case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"):
+                        bytes.append(escaped)
+                    case UInt8(ascii: "b"): bytes.append(0x08)
+                    case UInt8(ascii: "f"): bytes.append(0x0C)
+                    case UInt8(ascii: "n"): bytes.append(0x0A)
+                    case UInt8(ascii: "r"): bytes.append(0x0D)
+                    case UInt8(ascii: "t"): bytes.append(0x09)
+                    case UInt8(ascii: "u"):
+                        guard let unit = hex4(), let scalar = UnicodeScalar(unit) else { return nil }
+                        bytes += Array(String(scalar).utf8)
+                    default:
+                        return nil
+                    }
+                } else if byte < 0x20 {
+                    return nil
+                } else {
+                    bytes.append(byte)
+                }
+            }
+            return nil
+        }
+
+        mutating func skipString() -> Bool {
+            guard take(UInt8(ascii: "\"")) else { return false }
+            while i < data.endIndex {
+                let byte = data[i]
+                i = data.index(after: i)
+                if byte == UInt8(ascii: "\"") { return true }
+                if byte == UInt8(ascii: "\\") {
+                    guard i < data.endIndex else { return false }
+                    let escaped = data[i]
+                    i = data.index(after: i)
+                    if escaped == UInt8(ascii: "u") {
+                        guard hex4() != nil else { return false }
+                    }
+                } else if byte < 0x20 {
+                    return false
+                }
+            }
+            return false
+        }
+
+        mutating func skipNumber() -> Bool {
+            let start = i
+            if peek(UInt8(ascii: "-")) { i = data.index(after: i) }
+            guard i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") else {
+                return false
+            }
+            while i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") {
+                i = data.index(after: i)
+            }
+            if peek(UInt8(ascii: ".")) {
+                i = data.index(after: i)
+                guard i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") else {
+                    return false
+                }
+                while i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") {
+                    i = data.index(after: i)
+                }
+            }
+            if peek(UInt8(ascii: "e")) || peek(UInt8(ascii: "E")) {
+                i = data.index(after: i)
+                if peek(UInt8(ascii: "+")) || peek(UInt8(ascii: "-")) { i = data.index(after: i) }
+                guard i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") else {
+                    return false
+                }
+                while i < data.endIndex, data[i] >= UInt8(ascii: "0"), data[i] <= UInt8(ascii: "9") {
+                    i = data.index(after: i)
+                }
+            }
+            return i > start
+        }
+
+        mutating func hex4() -> UInt32? {
+            var value: UInt32 = 0
+            for _ in 0..<4 {
+                guard i < data.endIndex else { return nil }
+                let byte = data[i]
+                i = data.index(after: i)
+                let digit: UInt32
+                switch byte {
+                case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = UInt32(byte - UInt8(ascii: "0"))
+                case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = UInt32(byte - UInt8(ascii: "a") + 10)
+                case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = UInt32(byte - UInt8(ascii: "A") + 10)
+                default: return nil
+                }
+                value = (value << 4) | digit
+            }
+            return value
+        }
+
+        mutating func takeLiteral(_ literal: String) -> Bool {
+            for byte in literal.utf8 {
+                guard take(byte) else { return false }
+            }
+            return true
+        }
+
+        mutating func skipSpace() {
+            while i < data.endIndex {
+                switch data[i] {
+                case 0x20, 0x0A, 0x0D, 0x09:
+                    i = data.index(after: i)
+                default:
+                    return
+                }
+            }
+        }
+
+        mutating func take(_ byte: UInt8) -> Bool {
+            guard peek(byte) else { return false }
+            i = data.index(after: i)
+            return true
+        }
+
+        func peek(_ byte: UInt8) -> Bool {
+            i < data.endIndex && data[i] == byte
+        }
     }
 }

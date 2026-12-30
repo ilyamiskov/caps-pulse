@@ -205,12 +205,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             DispatchQueue.main.async {
                 self.checkingAccess = false
                 self.connected = Set(found)
-                for index in self.model.apps.indices {
+                for index in self.model.apps.indices where !self.model.apps[index].usesHooks {
                     let connected = found.contains(self.model.apps[index].name)
                     if self.model.apps[index].connected != connected {
                         self.model.apps[index].connected = connected
                     }
                 }
+                self.refreshCursorConnection()
             }
         }
     }
@@ -261,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             setUp: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showSetup() }
             },
+            connectCursor: { [weak self] in self?.connectCursor() },
             about: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showAbout() }
             },
@@ -312,6 +314,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                    icon: tracker.agent.location.map { NSWorkspace.shared.icon(forFile: $0.path) },
                    connected: connected.contains(tracker.agent.name))
         }
+        model.apps.append(AppRow(
+            name: TerminalAgent.cursor.name,
+            icon: Self.cursorIcon,
+            connected: TerminalAgents.isConnected(TerminalAgent.cursor),
+            usesHooks: true))
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
         model.showInMenuBar = showInMenuBar
@@ -580,6 +587,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    /// Writes Cursor's hooks and updates the Connections row while the menu stays open.
+    private func connectCursor() {
+        watchQueue.async {
+            TerminalAgents.connectNow(TerminalAgent.cursor)
+            DispatchQueue.main.async {
+                self.refreshCursorConnection()
+                if self.menuIsOpen { self.fitPanel() }
+            }
+        }
+    }
+
+    private func refreshCursorConnection() {
+        guard let index = model.apps.firstIndex(where: { $0.usesHooks }) else { return }
+        let connected = TerminalAgents.isConnected(TerminalAgent.cursor)
+        if model.apps[index].connected != connected {
+            model.apps[index].connected = connected
+        }
+    }
+
+    private static var cursorIcon: NSImage? {
+        let place = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.todesktop.230313mzl4w4u92")
+            ?? URL(fileURLWithPath: "/Applications/Cursor.app")
+        guard FileManager.default.fileExists(atPath: place.path) else { return nil }
+        return NSWorkspace.shared.icon(forFile: place.path)
     }
 
     @objc private func showSetup() {

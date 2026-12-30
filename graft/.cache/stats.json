@@ -1,12 +1,14 @@
 {
-  "nodeCount": 0,
-  "edgeCount": 0,
-  "languages": [],
-  "totalCount": 0,
+  "nodeCount": 218,
+  "edgeCount": 472,
+  "languages": [
+    "swift"
+  ],
+  "totalCount": 218,
   "readyCount": 0,
   "staleCount": 0,
-  "dirty": true,
+  "dirty": false,
   "syncing": false,
-  "syncedAt": null,
-  "lastFile": "80e4acfd-8cc3-4d5f-916e-a98f1265614f.txt"
+  "syncedAt": "2026-12-30T10:48:25.455Z",
+  "lastFile": "TerminalAgents.swift"
 }
