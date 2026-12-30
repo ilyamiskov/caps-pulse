@@ -1,0 +1,10 @@
+{
+  "lastQuery": "Адаптируй Cursor приложение аналогично с Codex / claude Code",
+  "perAgentQuery": {},
+  "graftReads": 0,
+  "sourceReads": 91,
+  "savedTokens": 0,
+  "injectedPointers": [],
+  "nudges": 0,
+  "host": "claude-code"
+}
