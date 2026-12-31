@@ -302,13 +302,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             changeShortcut: { [weak self] in self?.changeShortcut() },
             stopBlinking: { [weak self] in self?.stopBlinking() },
             test: { [weak self] in self?.test($0) },
-            setLightSource: { [weak self] source in self?.changeLight { $0.source = source } },
-            toggleSignalThinking: { [weak self] in self?.changeLight { $0.signalThinking.toggle() } },
-            toggleSignalWaiting: { [weak self] in self?.changeLight { $0.signalWaiting.toggle() } },
-            toggleSignalFinished: { [weak self] in self?.changeLight { $0.signalFinished.toggle() } },
-            setBlinkCount: { [weak self] count in self?.changeLight { $0.blinkCount = count } },
-            setBlinkLength: { [weak self] length in self?.changeLight { $0.blinkLength = length } },
-            setBlinkPause: { [weak self] pause in self?.changeLight { $0.blinkPause = pause } },
+            updateSignal: { [weak self] signal, settings in
+                self?.changeLight { $0.set(settings, for: signal) }
+            },
             toggleLogin: { [weak self] in self?.toggleLogin() },
             toggleDock: { [weak self] in self?.toggleDock() },
             toggleMenuBar: { [weak self] in self?.toggleMenuBar() },
@@ -375,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let height = min(886, max(200, visible.height - 40))
+        let height = min(908, max(200, visible.height - 40))
         let panel = SettingsPanel(model: model, actions: makePanelActions(), height: height)
         let host = MenuHostingView(rootView: panel)
         host.safeAreaRegions = []
@@ -435,13 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
         model.showInMenuBar = showInMenuBar
-        model.lightSource = lightOptions.source
-        model.signalThinking = lightOptions.signalThinking
-        model.signalWaiting = lightOptions.signalWaiting
-        model.signalFinished = lightOptions.signalFinished
-        model.blinkCount = lightOptions.blinkCount
-        model.blinkLength = lightOptions.blinkLength
-        model.blinkPause = lightOptions.blinkPause
+        model.lightOptions = lightOptions
         model.automaticUpdates = updates?.isAutomatic ?? true
         model.newVersion = updates?.available
     }
@@ -518,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         testNumber += 1
         testTimer?.invalidate()
         model.testing = false
+        model.testingSignal = nil
         turnedOnAt = turnedOn ? Date() : .distantPast
         updateLight(instantly: true)
         refreshPanel()
@@ -660,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         testStarted = Date()
         model.testProgress = 0
         model.testing = true
+        model.testingSignal = mode.signal
         testTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0 / 30, target: self, selector: #selector(moveRing),
                           userInfo: nil, repeats: true)
@@ -671,6 +663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.testMode = nil
             self.testTimer?.invalidate()
             self.model.testing = false
+            self.model.testingSignal = nil
             self.updateLight()
         }
     }
