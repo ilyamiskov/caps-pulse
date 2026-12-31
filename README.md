@@ -42,7 +42,7 @@ You can read [install.sh](install.sh) first to see what it does. You still conne
 
 Click the key icon in the menu bar for the settings. `⌃⌥L` turns Caps Pulse on and off in any app, and you can change that shortcut in the menu.
 
-To hide the key icon, turn off Show menu bar icon. The light keeps working. To get the menu back, open Caps Pulse again from Applications, Spotlight, or the Dock.
+To hide the key icon, turn off Show menu bar icon. The light keeps working. To get the settings back, open Caps Pulse again from Applications, Spotlight, or the Dock.
 
 By default:
 

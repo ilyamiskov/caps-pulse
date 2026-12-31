@@ -94,7 +94,8 @@ final class MenuHostingView<Content: View>: NSHostingView<Content> {
     }
 
     @objc private func holdPosition() {
-        guard let window = window else { return }
+        // A panel in a regular window keeps its own frame and corners.
+        guard let window = window, wantedTop != nil else { return }
         roundCorners(of: window)
         guard let top = wantedTop?() else { return }
         let move = top - window.frame.maxY
@@ -226,7 +227,7 @@ struct PanelView: View {
                 line
                 row("Show menu bar icon",
                     model.showInMenuBar ? nil
-                        : "Reopen Caps Pulse to see this menu again.") {
+                        : "Reopen Caps Pulse to see these settings again.") {
                     toggle("Show menu bar icon", model.showInMenuBar, actions.toggleMenuBar)
                 }
                 line
@@ -476,6 +477,22 @@ struct PanelView: View {
     /// Stepping adds binary noise; two decimals keep the stored seconds clean.
     private static func rounded(_ value: Double) -> Double {
         (value * 100).rounded() / 100
+    }
+}
+
+/// The same panel in a window of its own, for when the menu bar icon is hidden.
+/// The fixed height lets long content scroll instead of growing off screen.
+struct SettingsPanel: View {
+    @ObservedObject var model: PanelModel
+    let actions: PanelActions
+    let height: CGFloat
+
+    var body: some View {
+        ScrollView(.vertical) {
+            PanelView(model: model, actions: actions)
+                .frame(maxWidth: .infinity)       // the 348-wide panel stays centered
+        }
+        .frame(width: 372, height: height)
     }
 }
 
