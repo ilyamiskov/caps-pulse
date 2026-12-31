@@ -52,6 +52,7 @@ struct SignalSettings: Equatable {
     var blinkCount = 2         // 1...3
     var blinkLength = 0.15     // 0.05...0.5 seconds
     var blinkPause = 1.2       // 0.3...3.0 seconds
+    var durationSeconds = 0.0  // 0 = forever; 1...3600 seconds otherwise
 
     static let defaultThinking = SignalSettings(style: .pulse)
     static let defaultWaiting = SignalSettings(style: .blink)
@@ -64,7 +65,16 @@ struct SignalSettings: Equatable {
                                   LightOptions.blinkCountRange.upperBound)
         settings.blinkLength = Self.clamp(blinkLength, to: LightOptions.blinkLengthRange, fallback: 0.15)
         settings.blinkPause = Self.clamp(blinkPause, to: LightOptions.blinkPauseRange, fallback: 1.2)
+        settings.durationSeconds = Self.duration(durationSeconds)
         return settings
+    }
+
+    /// Forever stays 0, any positive limit below one second becomes 1, and
+    /// invalid or negative values fall back to forever.
+    private static func duration(_ value: Double) -> Double {
+        guard value.isFinite, value >= 0 else { return 0 }
+        if value > 0 && value < 1 { return 1 }
+        return min(value, LightOptions.durationRange.upperBound)
     }
 
     var blinkPattern: BlinkPattern {
@@ -90,6 +100,7 @@ struct LightOptions: Equatable {
     static let blinkCountRange = 1...3
     static let blinkLengthRange = 0.05...0.5
     static let blinkPauseRange = 0.3...3.0
+    static let durationRange = 0.0...3600.0
 
     private enum Legacy {
         static let source = "lightSource"
@@ -147,6 +158,7 @@ struct LightOptions: Equatable {
             defaults.set(settings.blinkCount, forKey: name + "BlinkCount")
             defaults.set(settings.blinkLength, forKey: name + "BlinkLength")
             defaults.set(settings.blinkPause, forKey: name + "BlinkPause")
+            defaults.set(settings.durationSeconds, forKey: name + "Duration")
         }
     }
 
@@ -205,6 +217,7 @@ struct LightOptions: Equatable {
         if let value = integer(defaults.object(forKey: name + "BlinkCount")) { settings.blinkCount = value }
         if let value = double(defaults.object(forKey: name + "BlinkLength")) { settings.blinkLength = value }
         if let value = double(defaults.object(forKey: name + "BlinkPause")) { settings.blinkPause = value }
+        if let value = double(defaults.object(forKey: name + "Duration")) { settings.durationSeconds = value }
         return settings
     }
 

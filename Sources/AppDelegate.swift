@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var showInDock = false
     private var showInMenuBar = true
     private var lightOptions = LightOptions()
+    private var signalSince: [LightSignal: Date] = [:]      // when each active signal began
+    private var durationTimer: Timer?
     private var shortcut: Shortcut?
     private var updates: Updates?
     private var updateAnswer: Updates.Answer?       // to a check you asked for
@@ -105,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        durationTimer?.invalidate()
+        durationTimer = nil
         pulser.shutDown()
         agents.forEach { $0.shutDown() }
     }
@@ -284,7 +288,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func updateLight(instantly: Bool = false) {
         let finished = self.finished, asking = self.asking
-        let mode = lightOptions.mode(asking: !asking.isEmpty, finished: !finished.isEmpty, thinking: thinking)
+        let now = Date()
+        let active: [LightSignal: Bool] = [
+            .thinking: thinking,
+            .waiting: !asking.isEmpty,
+            .finished: !finished.isEmpty,
+        ]
+        // A signal's timer starts when the underlying state begins, not when
+        // the light becomes free to show it.
+        for signal in LightSignal.allCases {
+            if active[signal] == true {
+                if signalSince[signal] == nil { signalSince[signal] = now }
+            } else {
+                signalSince.removeValue(forKey: signal)
+            }
+        }
+        // An expired signal stops lighting up, but its state stays until the
+        // agent moves on.
+        func showing(_ signal: LightSignal) -> Bool {
+            guard active[signal] == true, let since = signalSince[signal] else { return false }
+            let limit = lightOptions.settings(for: signal).durationSeconds
+            return limit <= 0 || now.timeIntervalSince(since) < limit
+        }
+        let mode = lightOptions.mode(asking: showing(.waiting), finished: showing(.finished),
+                                     thinking: showing(.thinking))
+        scheduleDurationCheck(active: active, now: now)
         // Turning the app on takes effect at once, without the fade.
         let fresh = Date().timeIntervalSince(turnedOnAt) < 1
         pulser.setMode(testMode ?? mode, instantly: instantly || fresh)
@@ -300,6 +328,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if menuIsOpen, resize {
             DispatchQueue.main.async { self.fitPanel() }     // a row came or went
         }
+    }
+
+    /// Wakes up once when the next active signal reaches its duration limit.
+    /// Already expired signals are left alone so the timer can't fire in a loop.
+    private func scheduleDurationCheck(active: [LightSignal: Bool], now: Date) {
+        durationTimer?.invalidate()
+        durationTimer = nil
+        var earliest: Date?
+        for signal in LightSignal.allCases where active[signal] == true {
+            let limit = lightOptions.settings(for: signal).durationSeconds
+            guard limit > 0, let since = signalSince[signal] else { continue }
+            let deadline = since.addingTimeInterval(limit)
+            guard deadline > now else { continue }
+            if earliest == nil || deadline < earliest! { earliest = deadline }
+        }
+        guard let earliest else { return }
+        let timer = Timer(timeInterval: max(0.001, earliest.timeIntervalSince(now)), target: self,
+                          selector: #selector(durationEnded), userInfo: nil, repeats: false)
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        durationTimer = timer
+    }
+
+    @objc private func durationEnded() {
+        durationTimer = nil
+        updateLight()
     }
 
     // MARK: Light settings
@@ -543,6 +597,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         testMode = nil
         testNumber += 1
         testTimer?.invalidate()
+        durationTimer?.invalidate()
+        durationTimer = nil
+        signalSince.removeAll()
         model.testing = false
         model.testingSignal = nil
         turnedOnAt = turnedOn ? Date() : .distantPast

@@ -304,6 +304,10 @@ struct PanelView: View {
             }
             styleRows(signal, settings)
             line
+            row("Duration", compact: true) {
+                durationControl(signal, settings.durationSeconds)
+            }
+            line
             row("Test", "Plays for 8 seconds.",
                 progress: model.testing && model.testingSignal == signal ? model.testProgress : nil) {
                 Button("Test") { actions.test(signal.mode) }
@@ -370,6 +374,47 @@ struct PanelView: View {
         var settings = model.lightOptions.settings(for: signal)
         change(&settings)
         actions.updateSignal(signal, settings)
+    }
+
+    /// Forever or Timed. Switching to Timed starts at 30 seconds.
+    private func durationModeBinding(_ signal: LightSignal) -> Binding<Bool> {
+        Binding(
+            get: { model.lightOptions.settings(for: signal).durationSeconds > 0 },
+            set: { timed in
+                let current = model.lightOptions.settings(for: signal).durationSeconds
+                let target: Double = timed ? (current > 0 ? current : 30) : 0
+                guard current != target else { return }
+                update(signal) { $0.durationSeconds = target }
+            })
+    }
+
+    private func durationControl(_ signal: LightSignal, _ duration: Double) -> some View {
+        let timed = duration > 0
+        let seconds = Int(duration.rounded())
+        return HStack(spacing: 8) {
+            Picker("Duration mode", selection: durationModeBinding(signal)) {
+                Text("Forever").tag(false)
+                Text("Timed").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityLabel("Duration mode")
+            if timed {
+                Text("\(seconds) s")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Duration limit")
+                    .accessibilityValue("\(seconds) seconds")
+                Stepper("Duration limit", value: binding(signal, \.durationSeconds, Self.roundedWhole),
+                        in: 1...LightOptions.durationRange.upperBound, step: 1)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("Duration limit")
+            }
+        }
+        .fixedSize()        // keeps the readout from being squeezed by the row's spacer
     }
 
     private func secondsControl(_ signal: LightSignal,
@@ -540,6 +585,11 @@ struct PanelView: View {
     /// Two decimals for the finer flash length steps.
     private static func rounded2(_ value: Double) -> Double {
         (value * 100).rounded() / 100
+    }
+
+    /// Whole seconds for the duration stepper.
+    private static func roundedWhole(_ value: Double) -> Double {
+        value.rounded()
     }
 }
 
