@@ -68,9 +68,12 @@ The Light section of the settings has three tabs: Thinking, Waiting and Finished
 - Blink pattern: for Blink, 1, 2 or 3 flashes.
 - Flash length and Pause: for Blink, how long each flash lasts, from 50 to 500 ms, and how long the light waits before the blinks repeat, from 0.3 to 3 s.
 - Steady has no rhythm settings: the light stays on.
-- Test: plays the light for 8 seconds.
+- Duration: Forever or Timed. Timed stops the light for that signal after a set number of seconds, from 1 to 3600; it starts at 30 s when you switch to Timed.
+- Test: plays the light for 8 seconds, whatever the Duration is.
 
-By default, Thinking pulses every 1.6 s, and Waiting and Finished blink 2 times with 150 ms flashes and a 1.2 s pause. All three are enabled and use the Caps Lock light.
+When a signal is Timed, the light stops when the time is up, even if the agent is still working or waiting, or has finished. The sessions stay listed in Caps Pulse, with their Stop Blinking button, until the agent moves on; only the light stops. The next time that signal happens, it lights up for the full duration again.
+
+By default, Thinking pulses every 1.6 s, and Waiting and Finished blink 2 times with 150 ms flashes and a 1.2 s pause. All three are enabled, use the Caps Lock light, and are set to Forever.
 
 The Keyboard and Both options use a private, undocumented macOS feature. Each card has its own light source. While Caps Pulse shows a status on the backlight, it takes over keyboard brightness and turns off automatic keyboard brightness. It restores your original brightness and automatic brightness when the status ends, when you change the light source, or when Caps Pulse quits. If the backlight isn't available, Caps Pulse uses the Caps Lock light instead.
 
@@ -87,7 +90,7 @@ To remove the hooks, delete the entries that contain `CapsPulse --hook`. To disc
 
 ## Good to know
 
-- Thinking, Waiting and Finished each have their own style, rhythm and light source, so the three signals can look different.
+- Thinking, Waiting and Finished each have their own style, rhythm, light source and duration, so the three signals can look different.
 - The Caps Lock light can only be on or off, so its pulse is made of very short flashes. The keyboard backlight dims smoothly instead.
 - Apple doesn't document the way this app controls the Caps Lock light or the keyboard backlight, so a macOS update could break either.
 - Only chats that are open on screen are followed.
