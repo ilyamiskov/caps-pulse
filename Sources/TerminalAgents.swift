@@ -27,7 +27,15 @@ struct TerminalAgent: Sendable {
         timeouts: ["UserPromptSubmit": 5, "PostToolUse": 5, "PermissionRequest": 5, "Stop": 5,
                    "Interrupt": 2, "SessionEnd": 2])
 
-    static let all = [claudeCode, codex]
+    /// Connected by a plugin in its config folder instead of hooks.
+    static let opencode = TerminalAgent(
+        name: "OpenCode", prefix: "opencode", folder: ".config/opencode",
+        settingsFile: "plugins/caps-pulse.js", arguments: "", timeouts: [:])
+
+    static let all = [claudeCode, codex, opencode]
+
+    /// Agents connected by adding hooks to their settings.
+    static let hooked = [claudeCode, codex]
 }
 
 enum TerminalAgents {
@@ -135,7 +143,52 @@ enum TerminalAgents {
             try? files.removeItem(at: link)
             try? files.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: program))
         }
-        for agent in TerminalAgent.all { connect(agent) }
+        for agent in TerminalAgent.hooked { connect(agent) }
+    }
+
+    // MARK: OpenCode
+
+    private static var openCodeFolder: URL { home.appendingPathComponent(TerminalAgent.opencode.folder) }
+    private static var openCodePlugin: URL {
+        openCodeFolder.appendingPathComponent(TerminalAgent.opencode.settingsFile)
+    }
+
+    static var openCodeInstalled: Bool {
+        var isFolder: ObjCBool = false
+        let folder = openCodeFolder
+        return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder)
+            && isFolder.boolValue
+    }
+
+    static var openCodeConnected: Bool {
+        guard let data = try? Data(contentsOf: openCodePlugin) else { return false }
+        return String(decoding: data, as: UTF8.self).contains(OpenCodePlugin.marker)
+    }
+
+    /// Writes the OpenCode plugin, keeping a copy of any other file it replaces.
+    @discardableResult
+    static func installOpenCodePlugin() -> Bool {
+        let files = FileManager.default
+        let plugins = openCodeFolder.appendingPathComponent("plugins")
+        let target = openCodePlugin
+        do {
+            try files.createDirectory(at: plugins, withIntermediateDirectories: true)
+            if files.fileExists(atPath: target.path) {
+                let current = try Data(contentsOf: target)
+                if !String(decoding: current, as: UTF8.self).contains(OpenCodePlugin.marker) {
+                    let backup = plugins.appendingPathComponent("caps-pulse.js.before-caps-pulse")
+                    if !files.fileExists(atPath: backup.path) {
+                        try current.write(to: backup)       // no backup, no change
+                    }
+                }
+            }
+            // Written through any symlink, so a dotfiles setup stays intact.
+            try Data(OpenCodePlugin.source.utf8).write(to: target.resolvingSymlinksInPath(),
+                                                       options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Adds the hooks to the agent's settings and leaves everything else in them

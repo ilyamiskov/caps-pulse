@@ -5,6 +5,7 @@ struct AppRow: Identifiable {
     let name: String
     var icon: NSImage?          // nil when the app isn't on this Mac
     var connected: Bool
+    var isOpenCode = false
     var id: String { name }
 }
 
@@ -20,9 +21,11 @@ final class PanelModel: ObservableObject {
     @Published var apps: [AppRow] = []
     @Published var testing = false
     @Published var testProgress = 0.0      // 0 to 1
+    @Published var testingSignal: LightSignal?
     @Published var launchAtLogin = false
     @Published var showInDock = false
     @Published var showInMenuBar = true
+    @Published var lightOptions = LightOptions.default
     @Published var automaticUpdates = true
     @Published var newVersion: String?     // when there is one to download
 }
@@ -33,6 +36,7 @@ struct PanelActions {
     var changeShortcut: () -> Void
     var stopBlinking: () -> Void
     var test: (Pulser.Mode) -> Void
+    var updateSignal: (LightSignal, SignalSettings) -> Void
     var toggleLogin: () -> Void
     var toggleDock: () -> Void
     var toggleMenuBar: () -> Void
@@ -40,6 +44,7 @@ struct PanelActions {
     var toggleAutomaticUpdates: () -> Void
     var download: () -> Void
     var setUp: () -> Void
+    var connectOpenCode: () -> Void
     var about: () -> Void
     var quit: () -> Void
 }
@@ -80,7 +85,8 @@ final class MenuHostingView<Content: View>: NSHostingView<Content> {
     }
 
     @objc private func holdPosition() {
-        guard let window = window else { return }
+        // A panel in a regular window keeps its own frame and corners.
+        guard let window = window, wantedTop != nil else { return }
         roundCorners(of: window)
         guard let top = wantedTop?() else { return }
         let move = top - window.frame.maxY
@@ -143,6 +149,7 @@ struct PanelView: View {
     @ObservedObject var model: PanelModel
     let actions: PanelActions
     @State private var pointedAt: String?      // the row under the pointer
+    @State private var selectedSignal: LightSignal = .thinking
 
     var body: some View {
         VStack(spacing: 0) {
@@ -211,7 +218,8 @@ struct PanelView: View {
                 }
                 line
                 row("Show menu bar icon",
-                    model.showInMenuBar ? nil : "To see this menu, open Caps Pulse again.") {
+                    model.showInMenuBar ? nil
+                        : "Reopen Caps Pulse to see these settings again.") {
                     toggle("Show menu bar icon", model.showInMenuBar, actions.toggleMenuBar)
                 }
                 line
@@ -222,15 +230,18 @@ struct PanelView: View {
             }
 
             title("Light")
-            card {
-                row("Test", "Plays for 8 seconds.", progress: model.testing ? model.testProgress : nil) {
-                    HStack(spacing: 6) {
-                        Button("Thinking") { actions.test(.thinking) }
-                        Button("Waiting") { actions.test(.attention) }
+            VStack(spacing: 8) {
+                Picker("Notification", selection: $selectedSignal) {
+                    ForEach(LightSignal.allCases, id: \.self) { signal in
+                        Text(signal.title).tag(signal)
                     }
-                    .fixedSize()            // never cut off a button's name
-                    .disabled(model.testing)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Notification")
+                .frame(maxWidth: .infinity)
+                lightCard(selectedSignal)
             }
 
             title("Updates")
@@ -254,6 +265,229 @@ struct PanelView: View {
         .padding(.horizontal, 10)
         .padding(.top, 5)        // the menu itself adds 5 more, which makes 10 like the sides
         .padding(.bottom, 10)
+    }
+
+    // MARK: Light
+
+    /// The card for the open tab: one signal's settings.
+    private func lightCard(_ signal: LightSignal) -> some View {
+        let settings = model.lightOptions.settings(for: signal)
+        return card {
+            row("Enabled", compact: true) {
+                toggle("Enabled", settings.enabled) {
+                    update(signal) { $0.enabled.toggle() }
+                }
+            }
+            line
+            row("Light source", compact: true) {
+                Picker("Light source", selection: binding(signal, \.source)) {
+                    Text("Caps").tag(LightSource.caps)
+                    Text("Keyboard").tag(LightSource.backlight)
+                    Text("Both").tag(LightSource.both)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .accessibilityLabel("Light source")
+            }
+            line
+            row("Style", compact: true) {
+                Picker("Style", selection: binding(signal, \.style)) {
+                    Text("Pulse").tag(LightStyle.pulse)
+                    Text("Blink").tag(LightStyle.blink)
+                    Text("Steady").tag(LightStyle.steady)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .accessibilityLabel("Style")
+            }
+            styleRows(signal, settings)
+            if settings.source != .caps {
+                line
+                row("Max brightness", compact: true) {
+                    brightnessControl(signal, settings.maxBrightness)
+                }
+                line
+                row("Follow ambient light", compact: true) {
+                    toggle("Follow ambient light", settings.followsAmbient) {
+                        update(signal) { $0.followsAmbient.toggle() }
+                    }
+                    .accessibilityLabel("Follow ambient light")
+                    .help("Brighter in bright rooms, dimmer in the dark.")
+                }
+            }
+            line
+            row("Duration", compact: true) {
+                durationControl(signal, settings.durationSeconds)
+            }
+            line
+            row("Test", testHelp(settings.durationSeconds),
+                progress: model.testing && model.testingSignal == signal ? model.testProgress : nil) {
+                Button("Test") { actions.test(signal.mode) }
+                    .disabled(model.testing)
+                    .accessibilityLabel("Test \(signal.title)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func styleRows(_ signal: LightSignal, _ settings: SignalSettings) -> some View {
+        switch settings.style {
+        case .pulse:
+            line
+            row("Pulse period", compact: true) {
+                secondsControl(signal, \.pulsePeriod, "Pulse period", settings.pulsePeriod,
+                               in: LightOptions.pulsePeriodRange)
+            }
+        case .blink:
+            line
+            row("Blink pattern", compact: true) {
+                Picker("Blink pattern", selection: binding(signal, \.blinkCount)) {
+                    Text("1").tag(1)
+                    Text("2").tag(2)
+                    Text("3").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel("Blink pattern")
+            }
+            line
+            row("Flash length", compact: true) {
+                flashLengthControl(signal, settings.blinkLength)
+            }
+            line
+            row("Pause", compact: true) {
+                secondsControl(signal, \.blinkPause, "Pause", settings.blinkPause,
+                               in: LightOptions.blinkPauseRange)
+            }
+        case .steady:
+            EmptyView()
+        }
+    }
+
+    /// A control's link to one field of one signal. Reads come from the model;
+    /// writes go through the delegate, which saves and replays them.
+    private func binding<Value: Equatable>(_ signal: LightSignal,
+                                           _ keyPath: WritableKeyPath<SignalSettings, Value>,
+                                           _ normalize: @escaping (Value) -> Value = { $0 }) -> Binding<Value> {
+        Binding(
+            get: { normalize(model.lightOptions.settings(for: signal)[keyPath: keyPath]) },
+            set: { proposed in
+                let value = normalize(proposed)
+                var settings = model.lightOptions.settings(for: signal)
+                guard settings[keyPath: keyPath] != value else { return }
+                settings[keyPath: keyPath] = value
+                actions.updateSignal(signal, settings)
+            })
+    }
+
+    private func update(_ signal: LightSignal, _ change: (inout SignalSettings) -> Void) {
+        var settings = model.lightOptions.settings(for: signal)
+        change(&settings)
+        actions.updateSignal(signal, settings)
+    }
+
+    /// Forever or Timed. Switching to Timed starts at 30 seconds.
+    private func durationModeBinding(_ signal: LightSignal) -> Binding<Bool> {
+        Binding(
+            get: { model.lightOptions.settings(for: signal).durationSeconds > 0 },
+            set: { timed in
+                let current = model.lightOptions.settings(for: signal).durationSeconds
+                let target: Double = timed ? (current > 0 ? current : 30) : 0
+                guard current != target else { return }
+                update(signal) { $0.durationSeconds = target }
+            })
+    }
+
+    private func durationControl(_ signal: LightSignal, _ duration: Double) -> some View {
+        let timed = duration > 0
+        return HStack(spacing: 8) {
+            Picker("Duration mode", selection: durationModeBinding(signal)) {
+                Text("Forever").tag(false)
+                Text("Timed").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityLabel("Duration mode")
+            if timed {
+                NumericField(value: binding(signal, \.durationSeconds, Self.roundedWhole),
+                             range: 1...LightOptions.durationRange.upperBound,
+                             label: "Duration limit",
+                             format: .integer)
+                Text("s")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Stepper("Duration limit", value: binding(signal, \.durationSeconds, Self.roundedWhole),
+                        in: 1...LightOptions.durationRange.upperBound, step: 1)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("Duration limit")
+            }
+        }
+        .fixedSize()        // keeps the controls from being squeezed by the row's spacer
+    }
+
+    private func testHelp(_ duration: Double) -> String {
+        let seconds = duration > 0 ? Int(duration.rounded()) : 8
+        return seconds == 1 ? "Plays for 1 second." : "Plays for \(seconds) seconds."
+    }
+
+    private func brightnessControl(_ signal: LightSignal, _ value: Double) -> some View {
+        HStack(spacing: 6) {
+            NumericField(value: binding(signal, \.maxBrightness, Self.rounded2),
+                         range: LightOptions.maxBrightnessRange,
+                         label: "Max brightness",
+                         format: .percent)
+            Text("%")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Stepper("Max brightness", value: binding(signal, \.maxBrightness, Self.rounded2),
+                    in: LightOptions.maxBrightnessRange, step: 0.05)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Max brightness")
+        }
+        .fixedSize()
+    }
+
+    private func secondsControl(_ signal: LightSignal,
+                                _ keyPath: WritableKeyPath<SignalSettings, Double>,
+                                _ name: String, _ value: Double,
+                                in range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(String(format: "%.1f s", value))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(name)
+                .accessibilityValue(String(format: "%.1f seconds", value))
+            Stepper(name, value: binding(signal, keyPath, Self.rounded1), in: range, step: 0.1)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel(name)
+        }
+    }
+
+    private func flashLengthControl(_ signal: LightSignal, _ length: Double) -> some View {
+        let milliseconds = Int((length * 1000).rounded())
+        return HStack(spacing: 8) {
+            Text("\(milliseconds) ms")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Flash length")
+                .accessibilityValue("\(milliseconds) milliseconds")
+            Stepper("Flash length", value: binding(signal, \.blinkLength, Self.rounded2),
+                    in: LightOptions.blinkLengthRange, step: 0.05)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Flash length")
+        }
     }
 
     // MARK: Pieces
@@ -287,7 +521,7 @@ struct PanelView: View {
 
     @ViewBuilder private func connectButton(_ app: AppRow) -> some View {
         if app.connected {
-            Button(action: actions.setUp) {
+            Button(action: app.isOpenCode ? actions.connectOpenCode : actions.setUp) {
                 HStack(spacing: 5) {
                     Text("Connected").foregroundStyle(.secondary)
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -298,7 +532,7 @@ struct PanelView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(app.name) connected")
         } else {
-            Button("Connect", action: actions.setUp)
+            Button("Connect", action: app.isOpenCode ? actions.connectOpenCode : actions.setUp)
                 .buttonStyle(.borderedProminent)
                 .frame(height: 24)          // keeps both kinds of rows equally tall
                 .accessibilityLabel("Connect \(app.name)")
@@ -323,6 +557,7 @@ struct PanelView: View {
 
     private func row<Control: View>(_ name: String, _ help: String? = nil,
                                     progress: Double? = nil,
+                                    compact: Bool = false,
                                     @ViewBuilder _ control: () -> Control) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -340,9 +575,9 @@ struct PanelView: View {
             Spacer(minLength: 0)
             control()
         }
-        .frame(minHeight: 24)       // as tall as a button, so every one-line row is 40
+        .frame(minHeight: compact ? 22 : 24)       // as tall as a button; 40 tall, 32 when compact
         .padding(.horizontal, 12)
-        .padding(.vertical, help == nil ? 8 : 10)
+        .padding(.vertical, compact ? 5 : (help == nil ? 8 : 10))
     }
 
     /// Click it, then press the new combination. Escape or another click cancels.
@@ -380,6 +615,146 @@ struct PanelView: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
+    }
+
+    /// Stepping adds binary noise; one decimal keeps the stored seconds clean.
+    private static func rounded1(_ value: Double) -> Double {
+        (value * 10).rounded() / 10
+    }
+
+    /// Two decimals for the finer flash length steps.
+    private static func rounded2(_ value: Double) -> Double {
+        (value * 100).rounded() / 100
+    }
+
+    /// Whole seconds for the duration stepper.
+    private static func roundedWhole(_ value: Double) -> Double {
+        value.rounded()
+    }
+}
+
+/// The same panel in a window of its own, for when the menu bar icon is hidden.
+/// The fixed height lets long content scroll instead of growing off screen.
+struct SettingsPanel: View {
+    @ObservedObject var model: PanelModel
+    let actions: PanelActions
+    let height: CGFloat
+
+    var body: some View {
+        ScrollView(.vertical) {
+            PanelView(model: model, actions: actions)
+                .frame(maxWidth: .infinity)       // the 348-wide panel stays centered
+                .padding(.top, 32)                // clears the window's close button
+        }
+        .frame(width: 372, height: height)
+    }
+}
+
+/// A small editable number that commits on Return or when it loses focus.
+/// Anything empty, unreadable or out of range is replaced by the stored value.
+private struct NumericField: NSViewRepresentable {
+    enum Format {
+        case integer
+        case percent
+
+        func text(for value: Double) -> String {
+            switch self {
+            case .integer: return String(Int(value.rounded()))
+            case .percent: return String(Int((value * 100).rounded()))
+            }
+        }
+
+        func value(from text: String) -> Double? {
+            guard let number = Int(text) else { return nil }
+            switch self {
+            case .integer: return Double(number)
+            case .percent: return Double(number) / 100
+            }
+        }
+    }
+
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let label: String
+    let format: Format
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = IntrinsicField()
+        field.fixedWidth = format == .percent ? 38 : 44
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.controlSize = .small
+        field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        field.alignment = .right
+        field.isEditable = true
+        field.isSelectable = true
+        field.stringValue = format.text(for: value)
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.commitAction(_:))
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel(label)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        guard !context.coordinator.editing else { return }
+        let text = format.text(for: value)
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    final class IntrinsicField: NSTextField {
+        var fixedWidth: CGFloat = 44
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: fixedWidth, height: super.intrinsicContentSize.height)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: NumericField
+        var editing = false
+
+        init(_ parent: NumericField) { self.parent = parent }
+
+        @objc func commitAction(_ sender: NSTextField) {
+            commit(sender)
+            sender.window?.makeFirstResponder(nil)
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            editing = true
+            guard let field = notification.object as? NSTextField else { return }
+            if let editor = field.currentEditor() as? NSTextView { editor.selectAll(nil) }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            editing = false
+            guard let field = notification.object as? NSTextField else { return }
+            commit(field)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView,
+                     doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            guard let field = control as? NSTextField else { return false }
+            commit(field)
+            field.window?.makeFirstResponder(nil)
+            return true
+        }
+
+        func commit(_ field: NSTextField) {
+            let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let current = parent.$value.wrappedValue
+            guard let raw = parent.format.value(from: trimmed) else {
+                field.stringValue = parent.format.text(for: current)
+                return
+            }
+            let clamped = min(max(raw, parent.range.lowerBound), parent.range.upperBound)
+            field.stringValue = parent.format.text(for: clamped)
+            if clamped != current { parent.$value.wrappedValue = clamped }
+        }
     }
 }
 

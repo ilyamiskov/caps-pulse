@@ -49,24 +49,23 @@ final class CapsLight {
     }
 }
 
-/// Plays the two signals. The light only knows on and off, so the pulse is made
-/// from very short flashes: the closer together they are, the brighter it looks.
+/// Plays the light signals. The Caps Lock light only knows on and off, so the
+/// pulse is made from very short flashes: the closer together they are, the
+/// brighter it looks. The keyboard backlight plays the same levels continuously
+/// when the options ask for it.
 final class Pulser {
-    enum Mode {
-        case off
-        case thinking    // smooth pulse
-        case attention   // two blinks, a pause, repeat
-    }
+    typealias Mode = PulseMode
 
     private let light = CapsLight()
+    private let backlight = BacklightLight()
+    private let ambientLight = AmbientLightSensor()
     private let lock = NSCondition()
     private var mode = Mode.off
     private var skipFades = false
     private var running = false
+    private var options = LightOptions.default
+    private var optionsVersion = 0
 
-    private let pulse = 1.6           // seconds per pulse
-    private let blink = 0.15          // seconds per blink, and between the two
-    private let pause = 1.2           // seconds between pairs of blinks
     private let beat = 0.0167         // seconds per on/off cycle
     private let topBeat = 0.022       // the slowest beat near a full-power peak
 
@@ -85,6 +84,14 @@ final class Pulser {
     init() {
         shortest = measure()      // now, so it can't flicker into the first pulse
         light.set(.auto)          // also clears anything left by a crash
+    }
+
+    /// Replaces the settings a running loop plays, restarting the pattern.
+    func setOptions(_ new: LightOptions) {
+        lock.lock()
+        defer { lock.unlock() }
+        options = new.normalized()
+        optionsVersion += 1
     }
 
     /// With `instantly`, the light changes at once instead of fading.
@@ -110,6 +117,11 @@ final class Pulser {
         return mode
     }
 
+    private func optionsUnchanged(_ version: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return optionsVersion == version
+    }
+
     /// Stops and waits until the light is back under macOS control.
     func shutDown() {
         lock.lock()
@@ -118,6 +130,7 @@ final class Pulser {
         while running { if !lock.wait(until: deadline) { break } }
         lock.unlock()
         light.set(.auto)
+        backlight.end()
     }
 
     /// Times real switches, because each one travels to the keyboard and back.
@@ -139,15 +152,112 @@ final class Pulser {
         defer { ProcessInfo.processInfo.endActivity(activity) }
         Self.makeThreadPunctual()
 
+        // Outputs stay owned across mode and option changes so unchanged
+        // sources keep running without a release/acquire bounce.
+        var capsActive = false
+        var backlightActive = false
+
         while true {
             light.refresh()
+
+            lock.lock()
+            let options = self.options
+            let version = self.optionsVersion
+            let snapshotMode = mode
+            lock.unlock()
+
+            guard let signal = options.settings(for: snapshotMode) else {
+                light.set(.auto)
+                capsActive = false
+                backlight.end()
+                backlightActive = false
+                lock.lock()
+                if mode == .off {
+                    running = false
+                    lock.broadcast()
+                    lock.unlock()
+                    return
+                }
+                lock.unlock()   // asked to start again in the meantime
+                continue
+            }
+
+            var backlightUsed = signal.source != .caps
+            if backlightUsed && !backlightActive {
+                backlightActive = backlight.begin()
+            }
+            if backlightUsed && !backlightActive { backlightUsed = false }
+            let capsUsed = signal.source != .backlight || !backlightUsed
+
+            if capsUsed && !capsActive {
+                light.refresh()
+                capsActive = true
+            }
+            if !capsUsed && capsActive {
+                light.set(.auto)
+                capsActive = false
+            }
+            if !backlightUsed && backlightActive {
+                backlight.end()
+                backlightActive = false
+            }
+
             let flash = shortest
             var lit: Bool?
+            var lastBacklightLevel: Double?
+            var lastBacklightWrite = -Double.infinity
+            var frame = Self.now()
 
-            func write(_ on: Bool) {
+            // Backlight brightness for this signal. The Caps Lock light never sees it.
+            let maxBrightness = signal.maxBrightness
+            let followsAmbient = signal.followsAmbient
+            var ambientFactor = 1.0
+            var lastAmbientRead = -Double.infinity
+            let ambientInterval = 5.0
+
+            func refreshAmbient() {
+                guard followsAmbient else { return }
+                let now = Self.now()
+                guard now - lastAmbientRead >= ambientInterval else { return }
+                lastAmbientRead = now
+                if let lux = ambientLight.readLux() {
+                    ambientFactor = AmbientBrightness.factor(forLux: lux)
+                } else {
+                    ambientFactor = 1.0
+                }
+            }
+            if backlightUsed { refreshAmbient() }
+            func brightnessFactor() -> Double { maxBrightness * ambientFactor }
+
+            func writeCaps(_ on: Bool) {
+                guard capsUsed else { return }
                 guard lit != on else { return }
                 light.set(on ? .on : .off)
                 lit = on
+            }
+
+            func writeBacklight(_ level: Double) {
+                guard backlightUsed else { return }
+                guard lastBacklightLevel != level else { return }
+                backlight.set(level)
+                lastBacklightLevel = level
+            }
+
+            func write(_ on: Bool) {
+                writeCaps(on)
+                guard backlightUsed else { return }
+                refreshAmbient()
+                writeBacklight(on ? brightnessFactor() : 0)
+            }
+
+            /// Writes the continuous backlight level, at most 60 times a second.
+            func updateBacklight(_ level: Double) {
+                guard backlightUsed else { return }
+                refreshAmbient()
+                let now = Self.now()
+                guard now - lastBacklightWrite >= 1.0 / 60 else { return }
+                writeBacklight(level * brightnessFactor())
+                lastBacklightWrite = now
             }
 
             // The keyboard can't flash for less than `flash`, nor go dark for
@@ -165,8 +275,16 @@ final class Pulser {
 
             /// One on/off cycle at a perceived brightness.
             func cycle(_ level: Double) {
+                updateBacklight(level)
+                if !capsUsed && backlightUsed {
+                    // The backlight takes the level directly; no Caps flashes.
+                    frame += 1.0 / 60
+                    if frame < Self.now() { frame = Self.now() }
+                    Self.sleep(until: frame)
+                    return
+                }
                 if level > (brightest + 1) / 2 {      // closer to full: stay on
-                    write(true)
+                    writeCaps(true)
                     owed = 0
                     Self.sleep(until: Self.now() + 0.002)
                     next = Self.now()
@@ -184,69 +302,50 @@ final class Pulser {
                 on = min(on, length - flash)
                 next = begin + length
                 Self.sleep(until: begin)
-                write(true)
+                writeCaps(true)
                 let litFrom = Self.now()
                 Self.sleep(until: begin + on)
-                write(false)
+                writeCaps(false)
                 let litFor = Self.now() - litFrom
                 owed = min(max(owed + length * duty - litFor, -0.001), 0.001)
             }
 
             var level = faint
+            let period = signal.pulsePeriod
 
             /// Fades in to halfway up, where the pulse takes over at about the
             /// same speed. Returns the time that pulse would have begun.
             func fadeIn() -> Double {
                 let begun = Self.now()
                 let half = (dimmest + 1) / 2
-                while Self.now() - begun < fadeInTime, currentMode() == .thinking, fadesAllowed() {
+                while Self.now() - begun < fadeInTime, currentMode() == snapshotMode,
+                      fadesAllowed(), optionsUnchanged(version) {
                     level = faint + (half - faint) * (Self.now() - begun) / fadeInTime
                     cycle(level)
                 }
-                return Self.now() - pulse * 0.25
+                return Self.now() - period * 0.25
             }
 
-            var playing = currentMode()
-            var start = playing == .thinking ? fadeIn() : Self.now()
-            while playing != .off {
-                let time = Self.now() - start
-                if playing == .thinking {
-                    let wave = (1 - cos(2 * Double.pi * time / pulse)) / 2
+            var start = Self.now()
+            let style = signal.style
+            let pattern = signal.blinkPattern
+            if style == .pulse { start = fadeIn() }
+
+            while currentMode() == snapshotMode && optionsUnchanged(version) {
+                switch style {
+                case .pulse:
+                    let time = Self.now() - start
+                    let wave = (1 - cos(2 * Double.pi * time / period)) / 2
                     level = dimmest + (1 - dimmest) * wave
                     cycle(level)
-                } else {
-                    let t = time.truncatingRemainder(dividingBy: 3 * blink + pause)
-                    write(t < blink || (t >= 2 * blink && t < 3 * blink))
+                case .blink:
+                    write(pattern.isOn(at: Self.now() - start))
+                    Self.sleep(until: Self.now() + 0.01)
+                case .steady:
+                    write(true)
                     Self.sleep(until: Self.now() + 0.01)
                 }
-
-                let wanted = currentMode()
-                if wanted != playing {
-                    if playing == .thinking {
-                        // Into blinking: swell to full, which becomes the first
-                        // blink. Into off: fade out, never cut off.
-                        let target = wanted == .attention ? 1 : faint
-                        let time = wanted == .attention ? 0.15 : fadeOutTime
-                        let begun = Self.now(), from = level
-                        while Self.now() - begun < time, currentMode() == wanted, fadesAllowed() {
-                            cycle(from + (target - from) * (Self.now() - begun) / time)
-                        }
-                    }
-                    if wanted != .attention { write(false) }
-                    playing = wanted
-                    start = playing == .thinking ? fadeIn() : Self.now()
-                }
             }
-
-            light.set(.auto)
-            lock.lock()
-            if mode == .off {
-                running = false
-                lock.broadcast()
-                lock.unlock()
-                return
-            }
-            lock.unlock()       // asked to start again in the meantime
         }
     }
 

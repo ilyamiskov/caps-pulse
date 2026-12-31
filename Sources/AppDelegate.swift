@@ -18,12 +18,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var menuIsOpen = false
     private var aboutWindow: NSWindow?
     private var setupWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var settingsHost: MenuHostingView<SettingsPanel>?
     private var whatsNewWindow: NSWindow?
     private static let menuGap: CGFloat = 1      // between the menu bar and the menu
     private var testNumber = 0
     private var testStarted = Date.distantPast
     private var testTimer: Timer?
-    private static let testLength = 8.0
+    private var currentTestLength = 8.0
+    private static let previewLength = 8.0
     private var turnedOn = true
     private var turnedOnAt = Date.distantPast
     private var checkingCode = false
@@ -35,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var lastToggle = Date.distantPast
     private var showInDock = false
     private var showInMenuBar = true
+    private var lightOptions = LightOptions()
+    private var signalSince: [LightSignal: Date] = [:]      // when each active signal began
+    private var durationTimer: Timer?
     private var shortcut: Shortcut?
     private var updates: Updates?
     private var updateAnswer: Updates.Answer?       // to a check you asked for
@@ -46,19 +52,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
         "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "com.github.wez.wezterm",
         "org.alacritty", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
-        "dev.zed.Zed", "com.apple.dt.Xcode", "com.superlogical.rex",
+        "dev.zed.Zed", "com.apple.dt.Xcode", "com.superlogical.rex", "ai.opencode.desktop",
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = MenuIcon.make()
+        // The launch event is only available while launching.
+        let loginLaunch = Self.isLoginItemLaunch(NSAppleEventManager.shared().currentAppleEvent)
 
         let saved = UserDefaults.standard
         if let value = saved.object(forKey: "turnedOn") as? Bool { turnedOn = value }
         showInDock = saved.bool(forKey: "showInDock")
         if let value = saved.object(forKey: "showInMenuBar") as? Bool { showInMenuBar = value }
+        lightOptions = LightOptions.load()
+        pulser.setOptions(lightOptions)
+        makeStatusItem()
         updateMenuBarIcon()
-        statusItem.button?.appearsDisabled = !turnedOn
 
         // Only visible while the app is in the Dock.
         let appMenu = NSMenu()
@@ -75,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                               found: { [weak self] in self?.announce($0) })
         self.updates = updates
         setUpMenu()
+        // At login, a hidden icon stays hidden; opening the app by hand shows the settings.
+        if !showInMenuBar && !loginLaunch { showSettingsWindow() }
         updates.start()
 
         for number in [SIGTERM, SIGINT, SIGHUP] {
@@ -98,19 +108,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        durationTimer?.invalidate()
+        durationTimer = nil
         pulser.shutDown()
         agents.forEach { $0.shutDown() }
     }
 
     /// Clicking the Dock icon, or opening the app again, opens the menu in the
-    /// menu bar. A hidden icon comes back for as long as the menu is open.
+    /// menu bar, or the settings window when the icon is hidden.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if showInMenuBar {
+            revealMenu()
+        } else {
+            showSettingsWindow()
+        }
+        return false
+    }
+
+    /// Shows the icon, then opens the menu from it. macOS needs a moment to
+    /// place an icon that was hidden before the menu can hang from it.
+    private func revealMenu() {
+        let hidden = !statusItem.isVisible
+        if hidden {
+            makeStatusItem()
+        } else {
+            statusItem.isVisible = true
+        }
         // Not through the main queue: the open menu would hold it up, and the
         // light and the menu itself would stop updating.
-        let hidden = !statusItem.isVisible
-        statusItem.isVisible = true
         perform(#selector(openMenu), with: nil, afterDelay: hidden ? 0.3 : 0)   // macOS places it first
-        return false
+    }
+
+    /// A fresh item attached to the settings menu, so macOS opens it and shows
+    /// the icon as active by itself. A hidden item can stay parked off screen,
+    /// which is why showing the icon again replaces it.
+    private func makeStatusItem() {
+        if statusItem != nil {
+            NSStatusBar.system.removeStatusItem(statusItem)
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = MenuIcon.make()
+        item.button?.appearsDisabled = !turnedOn
+        item.menu = statusMenu
+        statusItem = item
+    }
+
+    /// Whether macOS opened the app at login, with no one asking for it.
+    private static func isLoginItemLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event,
+              event.eventID == kAEOpenApplication,
+              let data = event.paramDescriptor(forKeyword: keyAEPropData) else { return false }
+        // AppKit does not export kAELaunchedAsLogInItem, so its OSType is spelled out.
+        let launchedAsLoginItem: OSType = 0x6C6F6769      // 'logi'
+        return data.enumCodeValue == launchedAsLoginItem
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -202,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             DispatchQueue.main.async {
                 self.checkingAccess = false
                 self.connected = Set(found)
-                for index in self.model.apps.indices {
+                for index in self.model.apps.indices where !self.model.apps[index].isOpenCode {
                     let connected = found.contains(self.model.apps[index].name)
                     if self.model.apps[index].connected != connected {
                         self.model.apps[index].connected = connected
@@ -212,9 +262,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    private func connectOpenCode() {
+        let already = TerminalAgents.openCodeConnected
+        let installed = !already && TerminalAgents.installOpenCodePlugin()
+        refreshPanel()
+        let alert = NSAlert()
+        if already {
+            alert.messageText = "OpenCode is connected"
+            alert.informativeText = "Caps Pulse's OpenCode plugin is at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Quit and reopen OpenCode to load it. "
+                + "Caps Pulse only receives turn, permission and form events; it never reads prompts or answers."
+        } else if installed {
+            alert.messageText = "OpenCode connected"
+            alert.informativeText = "Caps Pulse installed its OpenCode plugin at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Quit and reopen OpenCode to load it. "
+                + "Caps Pulse only receives turn, permission and form events; it never reads prompts or answers."
+        } else {
+            alert.messageText = "Couldn't connect OpenCode"
+            alert.informativeText = "Caps Pulse couldn't write its OpenCode plugin at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Check that the file can be written, then try again."
+        }
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     private func updateLight(instantly: Bool = false) {
         let finished = self.finished, asking = self.asking
-        let mode: Pulser.Mode = !asking.isEmpty || !finished.isEmpty ? .attention : (thinking ? .thinking : .off)
+        let now = Date()
+        let active: [LightSignal: Bool] = [
+            .thinking: thinking,
+            .waiting: !asking.isEmpty,
+            .finished: !finished.isEmpty,
+        ]
+        // A signal's timer starts when the underlying state begins, not when
+        // the light becomes free to show it.
+        for signal in LightSignal.allCases {
+            if active[signal] == true {
+                if signalSince[signal] == nil { signalSince[signal] = now }
+            } else {
+                signalSince.removeValue(forKey: signal)
+            }
+        }
+        // An expired signal stops lighting up, but its state stays until the
+        // agent moves on.
+        func showing(_ signal: LightSignal) -> Bool {
+            guard active[signal] == true, let since = signalSince[signal] else { return false }
+            let limit = lightOptions.settings(for: signal).durationSeconds
+            return limit <= 0 || now.timeIntervalSince(since) < limit
+        }
+        let mode = lightOptions.mode(asking: showing(.waiting), finished: showing(.finished),
+                                     thinking: showing(.thinking))
+        scheduleDurationCheck(active: active, now: now)
         // Turning the app on takes effect at once, without the fade.
         let fresh = Date().timeIntervalSince(turnedOnAt) < 1
         pulser.setMode(testMode ?? mode, instantly: instantly || fresh)
@@ -232,16 +331,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    /// Wakes up once when the next active signal reaches its duration limit.
+    /// Already expired signals are left alone so the timer can't fire in a loop.
+    private func scheduleDurationCheck(active: [LightSignal: Bool], now: Date) {
+        durationTimer?.invalidate()
+        durationTimer = nil
+        var earliest: Date?
+        for signal in LightSignal.allCases where active[signal] == true {
+            let limit = lightOptions.settings(for: signal).durationSeconds
+            guard limit > 0, let since = signalSince[signal] else { continue }
+            let deadline = since.addingTimeInterval(limit)
+            guard deadline > now else { continue }
+            if earliest == nil || deadline < earliest! { earliest = deadline }
+        }
+        guard let earliest else { return }
+        let timer = Timer(timeInterval: max(0.001, earliest.timeIntervalSince(now)), target: self,
+                          selector: #selector(durationEnded), userInfo: nil, repeats: false)
+        timer.tolerance = 0.01
+        RunLoop.main.add(timer, forMode: .common)
+        durationTimer = timer
+    }
+
+    @objc private func durationEnded() {
+        durationTimer = nil
+        updateLight()
+    }
+
+    // MARK: Light settings
+
+    /// Applies a change to the settings, then saves and plays it.
+    private func changeLight(_ change: (inout LightOptions) -> Void) {
+        change(&lightOptions)
+        commitLight()
+    }
+
+    private func commitLight() {
+        lightOptions = lightOptions.normalized()
+        lightOptions.save()
+        pulser.setOptions(lightOptions)
+        refreshPanel()
+        updateLight()
+    }
+
     // MARK: Menu
 
-    /// A real menu, so its look and behavior are the system's own. The controls
-    /// are one custom item in it.
-    private func setUpMenu() {
-        let actions = PanelActions(
+    /// The actions shared by the status menu and the settings window.
+    private func makePanelActions() -> PanelActions {
+        PanelActions(
             toggleOn: { [weak self] in self?.toggleOn() },
             changeShortcut: { [weak self] in self?.changeShortcut() },
             stopBlinking: { [weak self] in self?.stopBlinking() },
             test: { [weak self] in self?.test($0) },
+            updateSignal: { [weak self] signal, settings in
+                self?.changeLight { $0.set(settings, for: signal) }
+            },
             toggleLogin: { [weak self] in self?.toggleLogin() },
             toggleDock: { [weak self] in self?.toggleDock() },
             toggleMenuBar: { [weak self] in self?.toggleMenuBar() },
@@ -258,11 +401,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             setUp: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showSetup() }
             },
+            connectOpenCode: { [weak self] in
+                self?.afterMenuCloses { [weak self] in self?.connectOpenCode() }
+            },
             about: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showAbout() }
             },
             quit: { [weak self] in self?.afterMenuCloses { NSApp.terminate(nil) } })
-        let view = MenuHostingView(rootView: PanelView(model: model, actions: actions))
+    }
+
+    /// A real menu, so its look and behavior are the system's own. The controls
+    /// are one custom item in it.
+    private func setUpMenu() {
+        let view = MenuHostingView(rootView: PanelView(model: model, actions: makePanelActions()))
         view.wantedTop = { [weak self] in
             (self?.statusItem.button?.window?.frame.minY).map { $0 - Self.menuGap }
         }
@@ -276,8 +427,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         quitItem.isHidden = true
         quitItem.allowsKeyEquivalentWhenHidden = true
         statusMenu.delegate = self
-        // Attached, so macOS opens it and shows the icon as active by itself.
-        statusItem.menu = statusMenu
         refreshPanel()
         fitPanel()
     }
@@ -287,9 +436,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateMenuBarIcon()         // in case the menu didn't open
     }
 
+    /// From the Dock menu, which is still closing when the action runs.
+    @objc private func showSettings() {
+        if showInMenuBar {
+            revealMenu()
+        } else {
+            showSettingsWindow()
+        }
+    }
+
+    /// The panel in a window of its own, for when the menu bar icon is hidden.
+    private func showSettingsWindow() {
+        if let window = settingsWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let height = min(908, max(200, visible.height - 40))
+        let panel = SettingsPanel(model: model, actions: makePanelActions(), height: height)
+        let host = MenuHostingView(rootView: panel)
+        host.safeAreaRegions = []
+        host.keyPressed = { [weak self] in self?.shortcut?.handle($0) ?? false }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 372, height: height),
+                              styleMask: [.titled, .closable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.title = "Caps Pulse Settings"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        var frame = window.frame
+        frame.origin.x = min(max(visible.midX - frame.width / 2, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(visible.midY - frame.height / 2, visible.minY), visible.maxY - frame.height)
+        window.setFrame(frame, display: false)
+        settingsHost = host
+        settingsWindow = window
+        refreshPanel()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     /// The open menu hangs from the icon, so the icon stays until it closes.
+    /// A hidden status item can stay parked off screen, so showing the icon
+    /// again replaces it with a fresh one.
     @objc private func updateMenuBarIcon() {
-        statusItem.isVisible = showInMenuBar || menuIsOpen
+        let show = showInMenuBar || menuIsOpen
+        if show && !statusItem.isVisible {
+            makeStatusItem()
+        } else {
+            statusItem.isVisible = show
+        }
     }
 
     private func fitPanel() {
@@ -304,14 +506,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.shortcut = shortcut?.combo.text ?? ""
         model.shortcutWorks = shortcut?.isWorking ?? false
         model.recording = shortcut?.isRecording ?? false
-        model.apps = agents.map { tracker in
+        var apps = agents.map { tracker in
             AppRow(name: tracker.agent.name,
                    icon: tracker.agent.location.map { NSWorkspace.shared.icon(forFile: $0.path) },
                    connected: connected.contains(tracker.agent.name))
         }
+        if TerminalAgents.openCodeInstalled {
+            let bundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.opencode.desktop")
+            apps.append(AppRow(name: "OpenCode",
+                               icon: bundle.map { NSWorkspace.shared.icon(forFile: $0.path) },
+                               connected: TerminalAgents.openCodeConnected,
+                               isOpenCode: true))
+        }
+        model.apps = apps
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
         model.showInMenuBar = showInMenuBar
+        model.lightOptions = lightOptions
         model.automaticUpdates = updates?.isAutomatic ?? true
         model.newVersion = updates?.available
     }
@@ -351,6 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         // The short menus of the Dock icon and the app itself.
         menu.removeAllItems()
+        add(menu, "Show Settings…", #selector(showSettings))
+        menu.addItem(.separator())
         add(menu, "Check for Updates…", #selector(checkForUpdates))
         add(menu, "About Caps Pulse", #selector(showAbout))
         add(menu, "Connect Apps…", #selector(showSetup))
@@ -385,7 +598,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         testMode = nil
         testNumber += 1
         testTimer?.invalidate()
+        durationTimer?.invalidate()
+        durationTimer = nil
+        signalSince.removeAll()
         model.testing = false
+        model.testingSignal = nil
         turnedOnAt = turnedOn ? Date() : .distantPast
         updateLight(instantly: true)
         refreshPanel()
@@ -401,7 +618,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self?.refreshPanel()
             self?.fitPanel()
         }
-        panelView?.window?.makeFirstResponder(panelView)
+        let host: NSView?
+        if panelView?.window?.isVisible == true {
+            host = panelView
+        } else if settingsHost?.window?.isVisible == true {
+            host = settingsHost
+        } else {
+            host = panelView
+        }
+        host?.window?.makeFirstResponder(host)
         refreshPanel()
     }
 
@@ -510,27 +735,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func moveRing() {
-        model.testProgress = min(Date().timeIntervalSince(testStarted) / Self.testLength, 1)
+        model.testProgress = min(Date().timeIntervalSince(testStarted) / currentTestLength, 1)
     }
 
     private func test(_ mode: Pulser.Mode) {
         testNumber += 1                 // a newer test replaces an older one
         let number = testNumber
+        let limit = mode.signal.map { lightOptions.settings(for: $0).durationSeconds } ?? 0
+        let length = limit > 0 ? limit : Self.previewLength
+        currentTestLength = length
         testMode = mode
         testStarted = Date()
         model.testProgress = 0
         model.testing = true
+        model.testingSignal = mode.signal
         testTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0 / 30, target: self, selector: #selector(moveRing),
                           userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)       // also runs while the menu is open
         testTimer = timer
         updateLight()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.testLength) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + length) {
             guard number == self.testNumber else { return }
             self.testMode = nil
             self.testTimer?.invalidate()
+            self.model.testProgress = 1
             self.model.testing = false
+            self.model.testingSignal = nil
             self.updateLight()
         }
     }
@@ -590,9 +821,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Also ends the checks the setup window makes while it is open.
+    /// Closing the settings window drops its view; closing the setup window also
+    /// ends the checks it makes while open.
     func windowWillClose(_ notification: Notification) {
-        guard let window = setupWindow, notification.object as? NSWindow === window else { return }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === settingsWindow {
+            shortcut?.cancel()
+            settingsHost = nil
+            settingsWindow = nil
+            return
+        }
+        guard window === setupWindow else { return }
         window.contentView = nil
         setupWindow = nil
         checkAccess()
