@@ -29,10 +29,9 @@ If you use Codex, it also asks you to trust the new hooks once. Type `/hooks` in
 
 ### Connect Hermes
 
-1. Open Caps Pulse once so it creates its local hook executable link.
-2. In **Connect Your AI Apps**, choose **Copy Hermes hook configuration**.
-3. Merge the copied entries into the existing `hooks:` section of your Hermes profile's `config.yaml` (default: `~/.hermes/config.yaml`). Preserve all other entries; do not add a second `hooks:` key.
-4. Let Hermes load the hooks and approve them through its normal first-use consent flow. Keep its hook approval protections enabled.
+1. Open Caps Pulse and choose **Connect** beside Hermes.
+2. Select your Hermes profile and confirm the one-time connection warning. Caps Pulse uses Hermes's configuration CLI to preserve existing hooks, and records consent only for its own exact lifecycle commands using Hermes's documented manual allowlist.
+3. Wait up to 30 seconds, then send a message in Hermes. If the light does not respond, reopen the chat or restart Hermes. Caps Pulse runs short configuration commands in the background and does not open or leave a Terminal session. Choose **Uninstall** beside Hermes to remove only Caps Pulse's hooks and their approvals. Other hooks, profiles and approval settings are preserved.
 
 For a Hermes-only run, launch the installed app executable with `--hermes-only`. This skips watching Claude/ChatGPT and configuring their hooks for that launch; normal launches keep the original behavior. It does not remove existing hooks.
 
@@ -72,7 +71,7 @@ Caps Pulse runs only on your Mac and does not collect any data.
 - In Claude and ChatGPT, it looks for buttons such as Stop and Allow by their names. It does not read your conversations.
 - For Claude Code and Codex, it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, after saving a backup. They tell Caps Pulse when a turn starts, ends or needs you. It keeps no prompts or answers.
 
-- For Hermes, you choose which profile receives its shell hooks. Caps Pulse stores only hashed profile/session identifiers, opaque prompt identifiers and status markers, not prompts, answers or tool data. No configuration or allowlist is edited automatically.
+- For Hermes, you choose which profile receives its shell hooks. Caps Pulse stores only hashed profile/session identifiers, opaque prompt identifiers and status markers, not prompts, answers or tool data. Connecting Hermes adds only Caps Pulse’s exact hook commands and matching per-event approvals after the one-time consent warning. Uninstall removes only these hooks and approvals through Hermes. Broad automatic hook approval is never enabled.
 
 To remove the hooks, delete the entries that contain `CapsPulse --hook`; for Hermes also remove the entries ending in `--hook --hermes` and revoke those commands through Hermes' hook management.
 

@@ -54,7 +54,10 @@ enum TerminalAgents {
         guard let json = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let event = json["hook_event_name"] as? String else { return }
         if CommandLine.arguments.contains("--hermes") {
-            HermesHooks.handle(json, in: sessions)
+            guard let profile = json["profile"] as? String else { return }
+            HermesHooks.handle(json, in: sessions, isAllowed: {
+                HermesConnection.isApproved(profile: profile, hookExecutable: hermesHookExecutable)
+            })
             return
         }
         if isCodex, event == "Stop" { print("{}") }          // Codex expects an answer here
@@ -91,10 +94,17 @@ enum TerminalAgents {
 
     static func status() -> Status {
         var status = Status()
-        status.hermesObserved = FileManager.default.fileExists(atPath:sessions.appendingPathComponent(".hermes-hook-received").path)
+        let hermesProfiles = HermesConnection.profiles.filter {
+            HermesConnection.isApproved(profile: $0, hookExecutable: hermesHookExecutable)
+        }
+        let prefixes = hermesProfiles.map { HermesHooks.markerPrefix(profile: $0) }
+        status.hermesObserved = hermesProfiles.contains {
+            FileManager.default.fileExists(atPath: sessions.appendingPathComponent(HermesHooks.receiptName(profile: $0)).path)
+        }
         for (file, state, date) in markers() {
             let age = Date().timeIntervalSince(date)
             let prefix = String(file.lastPathComponent.prefix { $0 != "_" })
+            if prefix == TerminalAgent.hermes.prefix && !prefixes.contains(where: { file.lastPathComponent.hasPrefix($0) }) { continue }
             switch state {
             case "asking":
                 if age < 3600, !status.asking.contains(prefix) { status.asking.append(prefix) }
@@ -161,8 +171,17 @@ enum TerminalAgents {
         for agent in TerminalAgent.all where agent.prefix != TerminalAgent.hermes.prefix { connect(agent) }
     }
 
+    static var hermesHookExecutable: URL { support.appendingPathComponent("CapsPulse") }
+
+    static func clearHermesProfile(_ profile: String) {
+        let noRemainingProfiles = !HermesConnection.profiles.contains {
+            HermesConnection.isApproved(profile: $0, hookExecutable: hermesHookExecutable)
+        }
+        HermesHooks.clear(profile: profile, in: sessions, clearLegacy: noRemainingProfiles)
+    }
+
     static var hermesConfiguration: String {
-        HermesHooks.configuration(executable: support.appendingPathComponent("CapsPulse"))
+        HermesHooks.configuration(executable: hermesHookExecutable)
     }
 
     static var usesHermes: Bool {
