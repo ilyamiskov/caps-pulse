@@ -4,79 +4,67 @@ enum LightSource: String, CaseIterable {
     case caps, backlight, both
 }
 
+enum LightStyle: String, CaseIterable {
+    case pulse, blink, steady
+}
+
+enum LightSignal: String, CaseIterable {
+    case thinking, waiting, finished
+
+    var title: String {
+        switch self {
+        case .thinking: return "Thinking"
+        case .waiting: return "Waiting"
+        case .finished: return "Finished"
+        }
+    }
+
+    var mode: PulseMode {
+        switch self {
+        case .thinking: return .thinking
+        case .waiting: return .waiting
+        case .finished: return .finished
+        }
+    }
+}
+
 enum PulseMode {
     case off, thinking, waiting, finished
 
     var blinks: Bool { self == .waiting || self == .finished }
+
+    var signal: LightSignal? {
+        switch self {
+        case .off: return nil
+        case .thinking: return .thinking
+        case .waiting: return .waiting
+        case .finished: return .finished
+        }
+    }
 }
 
-/// The persisted light settings. Everything that touches the light derives
-/// from this value, so the defaults reproduce the existing Caps behaviour.
-struct LightOptions: Equatable {
+/// How one signal is shown. Defaults describe a dim Caps pulse.
+struct SignalSettings: Equatable {
+    var enabled = true
     var source: LightSource = .caps
-    var signalThinking = true
-    var signalWaiting = true
-    var signalFinished = true
-    var blinkCount = 2          // 1...3
-    var blinkLength = 0.15      // 0.05...0.5 seconds
-    var blinkPause = 1.2        // 0.3...3.0 seconds
+    var style: LightStyle = .pulse
+    var pulsePeriod = 1.6      // 0.5...3.0 seconds
+    var blinkCount = 2         // 1...3
+    var blinkLength = 0.15     // 0.05...0.5 seconds
+    var blinkPause = 1.2       // 0.3...3.0 seconds
 
-    static let `default` = LightOptions()
-    static let blinkCountRange = 1...3
-    static let blinkLengthRange = 0.05...0.5
-    static let blinkPauseRange = 0.3...3.0
+    static let defaultThinking = SignalSettings(style: .pulse)
+    static let defaultWaiting = SignalSettings(style: .blink)
+    static let defaultFinished = SignalSettings(style: .blink)
 
-    private enum Keys {
-        static let source = "lightSource"
-        static let thinking = "signalThinking"
-        static let waiting = "signalWaiting"
-        static let finished = "signalFinished"
-        static let count = "blinkCount"
-        static let length = "blinkLength"
-        static let pause = "blinkPause"
-    }
-
-    static func load(from defaults: UserDefaults = .standard) -> LightOptions {
-        var options = LightOptions()
-        if let raw = defaults.object(forKey: Keys.source) as? String,
-           let source = LightSource(rawValue: raw) {
-            options.source = source
-        }
-        if let value = defaults.object(forKey: Keys.thinking) as? Bool { options.signalThinking = value }
-        if let value = defaults.object(forKey: Keys.waiting) as? Bool { options.signalWaiting = value }
-        if let value = defaults.object(forKey: Keys.finished) as? Bool { options.signalFinished = value }
-        if let value = defaults.object(forKey: Keys.count) as? Int { options.blinkCount = value }
-        if let value = defaults.object(forKey: Keys.length) as? Double { options.blinkLength = value }
-        if let value = defaults.object(forKey: Keys.pause) as? Double { options.blinkPause = value }
-        return options.normalized()
-    }
-
-    func normalized() -> LightOptions {
-        var options = self
-        options.blinkCount = min(max(blinkCount, Self.blinkCountRange.lowerBound),
-                                 Self.blinkCountRange.upperBound)
-        options.blinkLength = Self.clamp(blinkLength, to: Self.blinkLengthRange, fallback: 0.15)
-        options.blinkPause = Self.clamp(blinkPause, to: Self.blinkPauseRange, fallback: 1.2)
-        return options
-    }
-
-    func save(to defaults: UserDefaults = .standard) {
-        let options = normalized()
-        defaults.set(options.source.rawValue, forKey: Keys.source)
-        defaults.set(options.signalThinking, forKey: Keys.thinking)
-        defaults.set(options.signalWaiting, forKey: Keys.waiting)
-        defaults.set(options.signalFinished, forKey: Keys.finished)
-        defaults.set(options.blinkCount, forKey: Keys.count)
-        defaults.set(options.blinkLength, forKey: Keys.length)
-        defaults.set(options.blinkPause, forKey: Keys.pause)
-    }
-
-    /// Waiting outranks finished, which outranks thinking.
-    func mode(asking: Bool, finished: Bool, thinking: Bool) -> PulseMode {
-        if asking && signalWaiting { return .waiting }
-        if finished && signalFinished { return .finished }
-        if thinking && signalThinking { return .thinking }
-        return .off
+    func normalized() -> SignalSettings {
+        var settings = self
+        settings.pulsePeriod = Self.clamp(pulsePeriod, to: LightOptions.pulsePeriodRange, fallback: 1.6)
+        settings.blinkCount = min(max(blinkCount, LightOptions.blinkCountRange.lowerBound),
+                                  LightOptions.blinkCountRange.upperBound)
+        settings.blinkLength = Self.clamp(blinkLength, to: LightOptions.blinkLengthRange, fallback: 0.15)
+        settings.blinkPause = Self.clamp(blinkPause, to: LightOptions.blinkPauseRange, fallback: 1.2)
+        return settings
     }
 
     var blinkPattern: BlinkPattern {
@@ -87,6 +75,152 @@ struct LightOptions: Equatable {
                               fallback: Double) -> Double {
         guard value.isFinite else { return fallback }
         return min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+/// The persisted light settings. Everything that touches the light derives
+/// from this value, so the defaults reproduce the existing Caps behaviour.
+struct LightOptions: Equatable {
+    var thinking = SignalSettings.defaultThinking
+    var waiting = SignalSettings.defaultWaiting
+    var finished = SignalSettings.defaultFinished
+
+    static let `default` = LightOptions()
+    static let pulsePeriodRange = 0.5...3.0
+    static let blinkCountRange = 1...3
+    static let blinkLengthRange = 0.05...0.5
+    static let blinkPauseRange = 0.3...3.0
+
+    private enum Legacy {
+        static let source = "lightSource"
+        static let thinking = "signalThinking"
+        static let waiting = "signalWaiting"
+        static let finished = "signalFinished"
+        static let count = "blinkCount"
+        static let length = "blinkLength"
+        static let pause = "blinkPause"
+    }
+
+    func settings(for signal: LightSignal) -> SignalSettings {
+        switch signal {
+        case .thinking: return thinking
+        case .waiting: return waiting
+        case .finished: return finished
+        }
+    }
+
+    mutating func set(_ settings: SignalSettings, for signal: LightSignal) {
+        switch signal {
+        case .thinking: thinking = settings
+        case .waiting: waiting = settings
+        case .finished: finished = settings
+        }
+    }
+
+    func settings(for mode: PulseMode) -> SignalSettings? {
+        guard let signal = mode.signal else { return nil }
+        return settings(for: signal)
+    }
+
+    static func load(from defaults: UserDefaults = .standard) -> LightOptions {
+        var options = LightOptions.default
+        let hasPerSignalKeys = LightSignal.allCases.contains {
+            defaults.object(forKey: $0.rawValue + "Source") != nil
+        }
+        if !hasPerSignalKeys { applyLegacy(from: defaults, to: &options) }
+        for signal in LightSignal.allCases {
+            let merged = overlay(signal, on: options.settings(for: signal), from: defaults)
+            options.set(merged, for: signal)
+        }
+        return options.normalized()
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        let options = normalized()
+        for signal in LightSignal.allCases {
+            let settings = options.settings(for: signal)
+            let name = signal.rawValue
+            defaults.set(settings.enabled, forKey: name + "Enabled")
+            defaults.set(settings.source.rawValue, forKey: name + "Source")
+            defaults.set(settings.style.rawValue, forKey: name + "Style")
+            defaults.set(settings.pulsePeriod, forKey: name + "PulsePeriod")
+            defaults.set(settings.blinkCount, forKey: name + "BlinkCount")
+            defaults.set(settings.blinkLength, forKey: name + "BlinkLength")
+            defaults.set(settings.blinkPause, forKey: name + "BlinkPause")
+        }
+    }
+
+    func normalized() -> LightOptions {
+        var options = self
+        for signal in LightSignal.allCases {
+            options.set(options.settings(for: signal).normalized(), for: signal)
+        }
+        return options
+    }
+
+    /// Waiting outranks finished, which outranks thinking.
+    func mode(asking: Bool, finished: Bool, thinking: Bool) -> PulseMode {
+        if asking && waiting.enabled { return .waiting }
+        if finished && self.finished.enabled { return .finished }
+        if thinking && self.thinking.enabled { return .thinking }
+        return .off
+    }
+
+    private static func applyLegacy(from defaults: UserDefaults, to options: inout LightOptions) {
+        if let raw = defaults.object(forKey: Legacy.source) as? String,
+           let source = LightSource(rawValue: raw) {
+            for signal in LightSignal.allCases {
+                var settings = options.settings(for: signal)
+                settings.source = source
+                options.set(settings, for: signal)
+            }
+        }
+        if let value = defaults.object(forKey: Legacy.thinking) as? Bool { options.thinking.enabled = value }
+        if let value = defaults.object(forKey: Legacy.waiting) as? Bool { options.waiting.enabled = value }
+        if let value = defaults.object(forKey: Legacy.finished) as? Bool { options.finished.enabled = value }
+        if let value = integer(defaults.object(forKey: Legacy.count)) {
+            options.waiting.blinkCount = value
+            options.finished.blinkCount = value
+        }
+        if let value = double(defaults.object(forKey: Legacy.length)) {
+            options.waiting.blinkLength = value
+            options.finished.blinkLength = value
+        }
+        if let value = double(defaults.object(forKey: Legacy.pause)) {
+            options.waiting.blinkPause = value
+            options.finished.blinkPause = value
+        }
+    }
+
+    private static func overlay(_ signal: LightSignal, on base: SignalSettings,
+                                from defaults: UserDefaults) -> SignalSettings {
+        var settings = base
+        let name = signal.rawValue
+        if let value = defaults.object(forKey: name + "Enabled") as? Bool { settings.enabled = value }
+        if let raw = defaults.object(forKey: name + "Source") as? String,
+           let value = LightSource(rawValue: raw) { settings.source = value }
+        if let raw = defaults.object(forKey: name + "Style") as? String,
+           let value = LightStyle(rawValue: raw) { settings.style = value }
+        if let value = double(defaults.object(forKey: name + "PulsePeriod")) { settings.pulsePeriod = value }
+        if let value = integer(defaults.object(forKey: name + "BlinkCount")) { settings.blinkCount = value }
+        if let value = double(defaults.object(forKey: name + "BlinkLength")) { settings.blinkLength = value }
+        if let value = double(defaults.object(forKey: name + "BlinkPause")) { settings.blinkPause = value }
+        return settings
+    }
+
+    // Defaults bridges booleans to numbers, so reject booleans where a number is expected.
+    private static func double(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, !isBoolean(number) else { return nil }
+        return number.doubleValue
+    }
+
+    private static func integer(_ value: Any?) -> Int? {
+        guard let value, let number = value as? NSNumber, !isBoolean(number) else { return nil }
+        return value as? Int
+    }
+
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 }
 

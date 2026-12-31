@@ -65,7 +65,6 @@ final class Pulser {
     private var options = LightOptions.default
     private var optionsVersion = 0
 
-    private let pulse = 1.6           // seconds per pulse
     private let beat = 0.0167         // seconds per on/off cycle
     private let topBeat = 0.022       // the slowest beat near a full-power peak
 
@@ -152,18 +151,55 @@ final class Pulser {
         defer { ProcessInfo.processInfo.endActivity(activity) }
         Self.makeThreadPunctual()
 
+        // Outputs stay owned across mode and option changes so unchanged
+        // sources keep running without a release/acquire bounce.
+        var capsActive = false
+        var backlightActive = false
+
         while true {
             light.refresh()
 
             lock.lock()
             let options = self.options
             let version = self.optionsVersion
+            let snapshotMode = mode
             lock.unlock()
 
-            var capsUsed = options.source != .backlight
-            let backlightWanted = options.source != .caps
-            let backlightUsed = backlightWanted && backlight.begin()
-            if backlightWanted && !backlightUsed { capsUsed = true }
+            guard let signal = options.settings(for: snapshotMode) else {
+                light.set(.auto)
+                capsActive = false
+                backlight.end()
+                backlightActive = false
+                lock.lock()
+                if mode == .off {
+                    running = false
+                    lock.broadcast()
+                    lock.unlock()
+                    return
+                }
+                lock.unlock()   // asked to start again in the meantime
+                continue
+            }
+
+            var backlightUsed = signal.source != .caps
+            if backlightUsed && !backlightActive {
+                backlightActive = backlight.begin()
+            }
+            if backlightUsed && !backlightActive { backlightUsed = false }
+            let capsUsed = signal.source != .backlight || !backlightUsed
+
+            if capsUsed && !capsActive {
+                light.refresh()
+                capsActive = true
+            }
+            if !capsUsed && capsActive {
+                light.set(.auto)
+                capsActive = false
+            }
+            if !backlightUsed && backlightActive {
+                backlight.end()
+                backlightActive = false
+            }
 
             let flash = shortest
             var lit: Bool?
@@ -247,79 +283,41 @@ final class Pulser {
             }
 
             var level = faint
+            let period = signal.pulsePeriod
 
             /// Fades in to halfway up, where the pulse takes over at about the
             /// same speed. Returns the time that pulse would have begun.
             func fadeIn() -> Double {
                 let begun = Self.now()
                 let half = (dimmest + 1) / 2
-                while Self.now() - begun < fadeInTime, currentMode() == .thinking,
+                while Self.now() - begun < fadeInTime, currentMode() == snapshotMode,
                       fadesAllowed(), optionsUnchanged(version) {
                     level = faint + (half - faint) * (Self.now() - begun) / fadeInTime
                     cycle(level)
                 }
-                return Self.now() - pulse * 0.25
+                return Self.now() - period * 0.25
             }
 
-            var playing = currentMode()
-            var start = playing == .thinking ? fadeIn() : Self.now()
-            while playing != .off {
-                if !optionsUnchanged(version) { break }
-                let time = Self.now() - start
-                if playing == .thinking {
-                    let wave = (1 - cos(2 * Double.pi * time / pulse)) / 2
+            var start = Self.now()
+            let style = signal.style
+            let pattern = signal.blinkPattern
+            if style == .pulse { start = fadeIn() }
+
+            while currentMode() == snapshotMode && optionsUnchanged(version) {
+                switch style {
+                case .pulse:
+                    let time = Self.now() - start
+                    let wave = (1 - cos(2 * Double.pi * time / period)) / 2
                     level = dimmest + (1 - dimmest) * wave
                     cycle(level)
-                } else {
-                    if !optionsUnchanged(version) { break }
-                    let pattern = options.blinkPattern
+                case .blink:
                     write(pattern.isOn(at: Self.now() - start))
                     Self.sleep(until: Self.now() + 0.01)
+                case .steady:
+                    write(true)
+                    Self.sleep(until: Self.now() + 0.01)
                 }
-
-                if !optionsUnchanged(version) { break }
-                let wanted = currentMode()
-                if wanted != playing {
-                    if playing == .thinking {
-                        // Into blinking: swell to full, which becomes the first
-                        // blink. Into off: fade out, never cut off.
-                        let target = wanted.blinks ? 1 : faint
-                        let time = wanted.blinks ? 0.15 : fadeOutTime
-                        let begun = Self.now(), from = level
-                        while Self.now() - begun < time, currentMode() == wanted,
-                              fadesAllowed(), optionsUnchanged(version) {
-                            cycle(from + (target - from) * (Self.now() - begun) / time)
-                        }
-                    }
-                    if !wanted.blinks { write(false) }
-                    playing = wanted
-                    start = playing == .thinking ? fadeIn() : Self.now()
-                }
-                if !optionsUnchanged(version) { break }
             }
-
-            lock.lock()
-            let exiting = mode == .off
-            let source = self.options.source
-            lock.unlock()
-
-            if exiting {
-                light.set(.auto)
-                backlight.end()
-                lock.lock()
-                if mode == .off {
-                    running = false
-                    lock.broadcast()
-                    lock.unlock()
-                    return
-                }
-                lock.unlock()   // asked to start again in the meantime
-                continue
-            }
-            // Only the settings changed: keep each output the new source still
-            // uses and release just the ones it no longer needs.
-            if source == .backlight { light.set(.auto) }
-            if source == .caps { backlight.end() }
         }
     }
 
