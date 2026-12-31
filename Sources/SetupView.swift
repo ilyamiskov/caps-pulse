@@ -28,8 +28,17 @@ struct SetupView: View {
     let openSettings: () -> Void
     let done: () -> Void
 
-    private let agents = [Agent.claude, Agent.chatGPT]
+    private let hermesOnly = CommandLine.arguments.contains("--hermes-only")
+    private let agents = CommandLine.arguments.contains("--hermes-only") ? [] : [Agent.claude, Agent.chatGPT]
     @State private var access: [String: Access] = [:]
+    @State private var hermesProfile = "default"
+    @State private var hermesConnecting = false
+    @State private var hermesMessage: String?
+    @State private var hermesConfigured = false
+    @State private var showHermesConsent = false
+    @State private var showHermesUninstall = false
+    @State private var showHermesNotice = false
+    @State private var hermesNoticeTitle = "Hermes connection"
 
     /// Apple has renamed this list twice.
     private var listName: String {
@@ -67,13 +76,14 @@ struct SetupView: View {
             Text("Connect Your AI Apps")
                 .font(.system(size: 20, weight: .semibold))
                 .padding(.top, 12)
-            Text("Caps Pulse needs your permission to see when Claude or ChatGPT is working.")
+            Text(hermesOnly ? "Connect Hermes using its supported lifecycle hooks. No Accessibility permission is needed." : "Caps Pulse needs your permission to see when Claude or ChatGPT is working.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
 
+            if !hermesOnly {
             card {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     if index > 0 { Divider().padding(.horizontal, 12) }
@@ -91,16 +101,20 @@ struct SetupView: View {
                 }
             }
             .padding(.top, 18)
+            }
 
             card {
                 ForEach(Array(agents.enumerated()), id: \.offset) { index, agent in
                     if index > 0 { Divider().padding(.horizontal, 12) }
                     status(agent)
                 }
+                if TerminalAgents.usesHermes || hermesOnly {
+                    if !agents.isEmpty { Divider().padding(.horizontal, 12) }
+                    hermesStatus
+                }
             }
             .padding(.top, 12)
-
-            if usesCodex {
+            if !hermesOnly && usesCodex {
                 note("**Using Codex?** It asks you to trust new hooks once. Type **/hooks** in Codex, "
                     + "or open **Settings → Hooks** in ChatGPT, and trust the ones from Caps Pulse.")
             }
@@ -108,7 +122,7 @@ struct SetupView: View {
                 + "It never reads your conversations.")
 
             HStack {
-                Button("Open System Settings", action: openSettings)
+                if !hermesOnly { Button("Open System Settings", action: openSettings) }
                 Spacer()
                 Button("Done", action: done).keyboardShortcut(.defaultAction)
             }
@@ -126,7 +140,61 @@ struct SetupView: View {
                 access = await Task.detached {
                     Dictionary(uniqueKeysWithValues: agents.map { ($0.name, Access.check($0)) })
                 }.value
+                let profile = hermesProfile
+                let executable = TerminalAgents.hermesHookExecutable
+                if !hermesConnecting {
+                    hermesConfigured = await Task.detached {
+                        HermesConnection.isApproved(profile: profile, hookExecutable: executable)
+                    }.value
+                }
                 try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .alert("Connect Hermes?", isPresented: $showHermesConsent) {
+            Button("Cancel", role: .cancel) {}
+            Button("Connect") { changeHermes(installing: true) }
+        } message: {
+            Text("Allow Caps Pulse to add and approve its lifecycle hooks for the \(hermesProfile) profile? Hermes will run the local Caps Pulse executable as your user when an agent works or needs input. Caps Pulse stores only status markers. Other hooks and approval protections are unchanged.")
+        }
+        .alert("Uninstall Hermes hooks?", isPresented: $showHermesUninstall) {
+            Button("Cancel", role: .cancel) {}
+            Button("Uninstall", role: .destructive) { changeHermes(installing: false) }
+        } message: {
+            Text("Remove only Caps Pulse’s hooks and approvals from \(hermesProfile)? Your Hermes chat and other hooks stay unchanged.")
+        }
+        .alert(hermesNoticeTitle, isPresented: $showHermesNotice) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(hermesMessage ?? "The connection could not be changed.")
+        }
+    }
+
+    private func changeHermes(installing: Bool) {
+        let profile = hermesProfile
+        let executable = TerminalAgents.hermesHookExecutable
+        hermesConnecting = true
+        hermesMessage = nil
+        Task {
+            let failure = await Task.detached(priority: .utility) {
+                do {
+                    if installing { try HermesConnection.connect(profile: profile, hookExecutable: executable) }
+                    else {
+                        try HermesConnection.disconnect(profile: profile, hookExecutable: executable)
+                        TerminalAgents.clearHermesProfile(profile)
+                    }
+                    return nil as String?
+                } catch { return error.localizedDescription as String? }
+            }.value
+            hermesConnecting = false
+            hermesConfigured = HermesConnection.isApproved(profile: profile, hookExecutable: executable)
+            if let failure {
+                hermesNoticeTitle = "Hermes connection"
+                hermesMessage = failure
+                showHermesNotice = true
+            } else if installing {
+                hermesNoticeTitle = "Hermes connected"
+                hermesMessage = "Wait up to 30 seconds, then send a message in Hermes. If the light does not respond, reopen the chat or restart Hermes."
+                showHermesNotice = true
             }
         }
     }
@@ -163,6 +231,45 @@ struct SetupView: View {
             Spacer()
             Text(look.text).foregroundStyle(.secondary)
             Image(systemName: look.symbol).foregroundStyle(look.color).accessibilityHidden(true)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .padding(.vertical, 7)
+    }
+
+    private var hermesStatus: some View {
+        HStack(spacing: iconGap) {
+            Group {
+                if let place = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.nousresearch.hermes") {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: place.path)).resizable().interpolation(.high)
+                } else { TerminalTile(size: iconSize) }
+            }
+            .frame(width: iconSpace, height: iconSpace)
+            .accessibilityHidden(true)
+            Text("Hermes")
+            Spacer()
+            Picker("Hermes profile", selection: $hermesProfile) {
+                ForEach(HermesConnection.profiles, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 110)
+            .disabled(hermesConnecting)
+            .onChange(of: hermesProfile) { _, _ in
+                hermesConfigured = HermesConnection.isApproved(profile: hermesProfile,
+                    hookExecutable: TerminalAgents.hermesHookExecutable)
+            }
+            if hermesConnecting {
+                ProgressView().controlSize(.small)
+            } else if hermesConfigured {
+                Button("Uninstall") { showHermesUninstall = true }
+                    .buttonStyle(.bordered)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    .accessibilityLabel("Hermes connected")
+            } else {
+                Button("Connect") { showHermesConsent = true }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("Connect Hermes")
+            }
         }
         .padding(.leading, 10)
         .padding(.trailing, 12)

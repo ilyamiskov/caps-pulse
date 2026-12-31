@@ -10,6 +10,7 @@ It never turns Caps Lock itself on, so your typing isn't affected.
 
 - Claude and ChatGPT apps for Mac
 - Claude Code and Codex in Terminal or a code editor
+- Hermes Agent (Desktop, CLI, TUI and local gateway) via shell hooks
 
 ## Requirements
 
@@ -25,6 +26,16 @@ It never turns Caps Lock itself on, so your typing isn't affected.
 4. Click the key icon in the menu bar, then Connect next to Claude or ChatGPT, and follow the steps. macOS needs your permission before Caps Pulse can see when an app is working. On macOS 27.3 and later, you can limit that to Claude and ChatGPT.
 
 If you use Codex, it also asks you to trust the new hooks once. Type `/hooks` in Codex to do that.
+
+### Connect Hermes
+
+1. Open Caps Pulse and choose **Connect** beside Hermes.
+2. Select your Hermes profile and confirm the one-time connection warning. Caps Pulse uses Hermes's configuration CLI to preserve existing hooks, and records consent only for its own exact lifecycle commands using Hermes's documented manual allowlist.
+3. Wait up to 30 seconds, then send a message in Hermes. If the light does not respond, reopen the chat or restart Hermes. Caps Pulse runs short configuration commands in the background and does not open or leave a Terminal session. Choose **Uninstall** beside Hermes to remove only Caps Pulse's hooks and their approvals. Other hooks, profiles and approval settings are preserved.
+
+For a Hermes-only run, launch the installed app executable with `--hermes-only`. This skips watching Claude/ChatGPT and configuring their hooks for that launch; normal launches keep the original behavior. It does not remove existing hooks.
+
+Hermes does not need Accessibility permission. The configuration uses supported [Hermes event hooks](https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks), including the human-input request/resolved pair where available. Use a recent Hermes release supporting those events. Each profile/session has its own marker, and only real blocking prompts trigger attention. Completed turns blink until seen or dismissed, including when a one-shot CLI exits. Interrupted/failed turns and reset/deleted sessions clear their markers. “Hook received” means a recent Hermes status marker was observed, not that every configured hook is enabled. As with the existing terminal agents, working signals stop after 15 minutes without a lifecycle heartbeat if a process crashes or a hook is missed.
 
 To update, quit Caps Pulse and do the same with the new version. macOS may ask you to give permission again.
 
@@ -60,7 +71,9 @@ Caps Pulse runs only on your Mac and does not collect any data.
 - In Claude and ChatGPT, it looks for buttons such as Stop and Allow by their names. It does not read your conversations.
 - For Claude Code and Codex, it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, after saving a backup. They tell Caps Pulse when a turn starts, ends or needs you. It keeps no prompts or answers.
 
-To remove the hooks, delete the entries that contain `CapsPulse --hook`.
+- For Hermes, you choose which profile receives its shell hooks. Caps Pulse stores only hashed profile/session identifiers, opaque prompt identifiers and status markers, not prompts, answers or tool data. Connecting Hermes adds only Caps Pulse’s exact hook commands and matching per-event approvals after the one-time consent warning. Uninstall removes only these hooks and approvals through Hermes. Broad automatic hook approval is never enabled.
+
+To remove the hooks, delete the entries that contain `CapsPulse --hook`; for Hermes also remove the entries ending in `--hook --hermes` and revoke those commands through Hermes' hook management.
 
 ## Good to know
 
