@@ -53,6 +53,8 @@ struct SignalSettings: Equatable {
     var blinkLength = 0.15     // 0.05...0.5 seconds
     var blinkPause = 1.2       // 0.3...3.0 seconds
     var durationSeconds = 0.0  // 0 = forever; 1...3600 seconds otherwise
+    var maxBrightness = 1.0    // 0.05...1.0, keyboard backlight only
+    var followsAmbient = false // keyboard backlight only
 
     static let defaultThinking = SignalSettings(style: .pulse)
     static let defaultWaiting = SignalSettings(style: .blink)
@@ -66,6 +68,8 @@ struct SignalSettings: Equatable {
         settings.blinkLength = Self.clamp(blinkLength, to: LightOptions.blinkLengthRange, fallback: 0.15)
         settings.blinkPause = Self.clamp(blinkPause, to: LightOptions.blinkPauseRange, fallback: 1.2)
         settings.durationSeconds = Self.duration(durationSeconds)
+        settings.maxBrightness = Self.clamp(maxBrightness, to: LightOptions.maxBrightnessRange,
+                                            fallback: 1.0)
         return settings
     }
 
@@ -101,6 +105,7 @@ struct LightOptions: Equatable {
     static let blinkLengthRange = 0.05...0.5
     static let blinkPauseRange = 0.3...3.0
     static let durationRange = 0.0...3600.0
+    static let maxBrightnessRange = 0.05...1.0
 
     private enum Legacy {
         static let source = "lightSource"
@@ -159,6 +164,8 @@ struct LightOptions: Equatable {
             defaults.set(settings.blinkLength, forKey: name + "BlinkLength")
             defaults.set(settings.blinkPause, forKey: name + "BlinkPause")
             defaults.set(settings.durationSeconds, forKey: name + "Duration")
+            defaults.set(settings.maxBrightness, forKey: name + "MaxBrightness")
+            defaults.set(settings.followsAmbient, forKey: name + "Ambient")
         }
     }
 
@@ -218,6 +225,8 @@ struct LightOptions: Equatable {
         if let value = double(defaults.object(forKey: name + "BlinkLength")) { settings.blinkLength = value }
         if let value = double(defaults.object(forKey: name + "BlinkPause")) { settings.blinkPause = value }
         if let value = double(defaults.object(forKey: name + "Duration")) { settings.durationSeconds = value }
+        if let value = double(defaults.object(forKey: name + "MaxBrightness")) { settings.maxBrightness = value }
+        if let value = bool(defaults.object(forKey: name + "Ambient")) { settings.followsAmbient = value }
         return settings
     }
 
@@ -230,6 +239,11 @@ struct LightOptions: Equatable {
     private static func integer(_ value: Any?) -> Int? {
         guard let value, let number = value as? NSNumber, !isBoolean(number) else { return nil }
         return value as? Int
+    }
+
+    private static func bool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, isBoolean(number) else { return nil }
+        return number.boolValue
     }
 
     private static func isBoolean(_ number: NSNumber) -> Bool {

@@ -25,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var testNumber = 0
     private var testStarted = Date.distantPast
     private var testTimer: Timer?
-    private static let testLength = 8.0
+    private var currentTestLength = 8.0
+    private static let previewLength = 8.0
     private var turnedOn = true
     private var turnedOnAt = Date.distantPast
     private var checkingCode = false
@@ -734,12 +735,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func moveRing() {
-        model.testProgress = min(Date().timeIntervalSince(testStarted) / Self.testLength, 1)
+        model.testProgress = min(Date().timeIntervalSince(testStarted) / currentTestLength, 1)
     }
 
     private func test(_ mode: Pulser.Mode) {
         testNumber += 1                 // a newer test replaces an older one
         let number = testNumber
+        let limit = mode.signal.map { lightOptions.settings(for: $0).durationSeconds } ?? 0
+        let length = limit > 0 ? limit : Self.previewLength
+        currentTestLength = length
         testMode = mode
         testStarted = Date()
         model.testProgress = 0
@@ -751,10 +755,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         RunLoop.main.add(timer, forMode: .common)       // also runs while the menu is open
         testTimer = timer
         updateLight()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.testLength) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + length) {
             guard number == self.testNumber else { return }
             self.testMode = nil
             self.testTimer?.invalidate()
+            self.model.testProgress = 1
             self.model.testing = false
             self.model.testingSignal = nil
             self.updateLight()

@@ -303,12 +303,26 @@ struct PanelView: View {
                 .accessibilityLabel("Style")
             }
             styleRows(signal, settings)
+            if settings.source != .caps {
+                line
+                row("Max brightness", compact: true) {
+                    brightnessControl(signal, settings.maxBrightness)
+                }
+                line
+                row("Follow ambient light", compact: true) {
+                    toggle("Follow ambient light", settings.followsAmbient) {
+                        update(signal) { $0.followsAmbient.toggle() }
+                    }
+                    .accessibilityLabel("Follow ambient light")
+                    .help("Brighter in bright rooms, dimmer in the dark.")
+                }
+            }
             line
             row("Duration", compact: true) {
                 durationControl(signal, settings.durationSeconds)
             }
             line
-            row("Test", "Plays for 8 seconds.",
+            row("Test", testHelp(settings.durationSeconds),
                 progress: model.testing && model.testingSignal == signal ? model.testProgress : nil) {
                 Button("Test") { actions.test(signal.mode) }
                     .disabled(model.testing)
@@ -390,7 +404,6 @@ struct PanelView: View {
 
     private func durationControl(_ signal: LightSignal, _ duration: Double) -> some View {
         let timed = duration > 0
-        let seconds = Int(duration.rounded())
         return HStack(spacing: 8) {
             Picker("Duration mode", selection: durationModeBinding(signal)) {
                 Text("Forever").tag(false)
@@ -402,11 +415,14 @@ struct PanelView: View {
             .fixedSize()
             .accessibilityLabel("Duration mode")
             if timed {
-                Text("\(seconds) s")
+                NumericField(value: binding(signal, \.durationSeconds, Self.roundedWhole),
+                             range: 1...LightOptions.durationRange.upperBound,
+                             label: "Duration limit",
+                             format: .integer)
+                Text("s")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Duration limit")
-                    .accessibilityValue("\(seconds) seconds")
+                    .accessibilityHidden(true)
                 Stepper("Duration limit", value: binding(signal, \.durationSeconds, Self.roundedWhole),
                         in: 1...LightOptions.durationRange.upperBound, step: 1)
                     .labelsHidden()
@@ -414,7 +430,31 @@ struct PanelView: View {
                     .accessibilityLabel("Duration limit")
             }
         }
-        .fixedSize()        // keeps the readout from being squeezed by the row's spacer
+        .fixedSize()        // keeps the controls from being squeezed by the row's spacer
+    }
+
+    private func testHelp(_ duration: Double) -> String {
+        let seconds = duration > 0 ? Int(duration.rounded()) : 8
+        return seconds == 1 ? "Plays for 1 second." : "Plays for \(seconds) seconds."
+    }
+
+    private func brightnessControl(_ signal: LightSignal, _ value: Double) -> some View {
+        HStack(spacing: 6) {
+            NumericField(value: binding(signal, \.maxBrightness, Self.rounded2),
+                         range: LightOptions.maxBrightnessRange,
+                         label: "Max brightness",
+                         format: .percent)
+            Text("%")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Stepper("Max brightness", value: binding(signal, \.maxBrightness, Self.rounded2),
+                    in: LightOptions.maxBrightnessRange, step: 0.05)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Max brightness")
+        }
+        .fixedSize()
     }
 
     private func secondsControl(_ signal: LightSignal,
@@ -607,6 +647,114 @@ struct SettingsPanel: View {
                 .padding(.top, 32)                // clears the window's close button
         }
         .frame(width: 372, height: height)
+    }
+}
+
+/// A small editable number that commits on Return or when it loses focus.
+/// Anything empty, unreadable or out of range is replaced by the stored value.
+private struct NumericField: NSViewRepresentable {
+    enum Format {
+        case integer
+        case percent
+
+        func text(for value: Double) -> String {
+            switch self {
+            case .integer: return String(Int(value.rounded()))
+            case .percent: return String(Int((value * 100).rounded()))
+            }
+        }
+
+        func value(from text: String) -> Double? {
+            guard let number = Int(text) else { return nil }
+            switch self {
+            case .integer: return Double(number)
+            case .percent: return Double(number) / 100
+            }
+        }
+    }
+
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let label: String
+    let format: Format
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = IntrinsicField()
+        field.fixedWidth = format == .percent ? 38 : 44
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.controlSize = .small
+        field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        field.alignment = .right
+        field.isEditable = true
+        field.isSelectable = true
+        field.stringValue = format.text(for: value)
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.commitAction(_:))
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel(label)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        guard !context.coordinator.editing else { return }
+        let text = format.text(for: value)
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    final class IntrinsicField: NSTextField {
+        var fixedWidth: CGFloat = 44
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: fixedWidth, height: super.intrinsicContentSize.height)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: NumericField
+        var editing = false
+
+        init(_ parent: NumericField) { self.parent = parent }
+
+        @objc func commitAction(_ sender: NSTextField) {
+            commit(sender)
+            sender.window?.makeFirstResponder(nil)
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            editing = true
+            guard let field = notification.object as? NSTextField else { return }
+            if let editor = field.currentEditor() as? NSTextView { editor.selectAll(nil) }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            editing = false
+            guard let field = notification.object as? NSTextField else { return }
+            commit(field)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView,
+                     doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            guard let field = control as? NSTextField else { return false }
+            commit(field)
+            field.window?.makeFirstResponder(nil)
+            return true
+        }
+
+        func commit(_ field: NSTextField) {
+            let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let current = parent.$value.wrappedValue
+            guard let raw = parent.format.value(from: trimmed) else {
+                field.stringValue = parent.format.text(for: current)
+                return
+            }
+            let clamped = min(max(raw, parent.range.lowerBound), parent.range.upperBound)
+            field.stringValue = parent.format.text(for: clamped)
+            if clamped != current { parent.$value.wrappedValue = clamped }
+        }
     }
 }
 

@@ -58,6 +58,7 @@ final class Pulser {
 
     private let light = CapsLight()
     private let backlight = BacklightLight()
+    private let ambientLight = AmbientLightSensor()
     private let lock = NSCondition()
     private var mode = Mode.off
     private var skipFades = false
@@ -203,9 +204,30 @@ final class Pulser {
 
             let flash = shortest
             var lit: Bool?
-            var backlightLit: Bool?
+            var lastBacklightLevel: Double?
             var lastBacklightWrite = -Double.infinity
             var frame = Self.now()
+
+            // Backlight brightness for this signal. The Caps Lock light never sees it.
+            let maxBrightness = signal.maxBrightness
+            let followsAmbient = signal.followsAmbient
+            var ambientFactor = 1.0
+            var lastAmbientRead = -Double.infinity
+            let ambientInterval = 5.0
+
+            func refreshAmbient() {
+                guard followsAmbient else { return }
+                let now = Self.now()
+                guard now - lastAmbientRead >= ambientInterval else { return }
+                lastAmbientRead = now
+                if let lux = ambientLight.readLux() {
+                    ambientFactor = AmbientBrightness.factor(forLux: lux)
+                } else {
+                    ambientFactor = 1.0
+                }
+            }
+            if backlightUsed { refreshAmbient() }
+            func brightnessFactor() -> Double { maxBrightness * ambientFactor }
 
             func writeCaps(_ on: Bool) {
                 guard capsUsed else { return }
@@ -214,21 +236,27 @@ final class Pulser {
                 lit = on
             }
 
+            func writeBacklight(_ level: Double) {
+                guard backlightUsed else { return }
+                guard lastBacklightLevel != level else { return }
+                backlight.set(level)
+                lastBacklightLevel = level
+            }
+
             func write(_ on: Bool) {
                 writeCaps(on)
                 guard backlightUsed else { return }
-                guard backlightLit != on else { return }
-                backlight.set(on ? 1 : 0)
-                backlightLit = on
+                refreshAmbient()
+                writeBacklight(on ? brightnessFactor() : 0)
             }
 
             /// Writes the continuous backlight level, at most 60 times a second.
             func updateBacklight(_ level: Double) {
                 guard backlightUsed else { return }
+                refreshAmbient()
                 let now = Self.now()
                 guard now - lastBacklightWrite >= 1.0 / 60 else { return }
-                backlight.set(level)
-                backlightLit = nil
+                writeBacklight(level * brightnessFactor())
                 lastBacklightWrite = now
             }
 
