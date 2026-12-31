@@ -68,12 +68,15 @@ The Light section of the settings has three tabs: Thinking, Waiting and Finished
 - Blink pattern: for Blink, 1, 2 or 3 flashes.
 - Flash length and Pause: for Blink, how long each flash lasts, from 50 to 500 ms, and how long the light waits before the blinks repeat, from 0.3 to 3 s.
 - Steady has no rhythm settings: the light stays on.
-- Duration: Forever or Timed. Timed stops the light for that signal after a set number of seconds, from 1 to 3600; it starts at 30 s when you switch to Timed.
-- Test: plays the light for 8 seconds, whatever the Duration is.
+- Max brightness: for Keyboard and Both, how brightly the keyboard backlight glows for that signal, from 5 to 100 %. It starts at 100 %. Type a value or use the arrows. It scales only the backlight; the Caps Lock light stays either on or off.
+- Follow ambient light: for Keyboard and Both, dims the keyboard backlight in the dark to about 30 % of Max brightness and raises it toward Max brightness in a bright room, up to Max brightness at 1000 lux or more. It is off by default. Without a sensor reading, or on a Mac with no readable sensor, the backlight stays at Max brightness.
+- Max brightness and Follow ambient light belong to each card. They appear only when the light source is Keyboard or Both, and your values stay when you switch the light source.
+- Duration: Forever or Timed. Timed stops the light for that signal after a set number of seconds, from 1 to 3600; it starts at 30 s when you switch to Timed. Type the number of seconds or use the arrows.
+- Test: plays the light once. With Timed, it plays for exactly the number of seconds you set; with Forever, it plays an 8-second preview.
 
 When a signal is Timed, the light stops when the time is up, even if the agent is still working or waiting, or has finished. The sessions stay listed in Caps Pulse, with their Stop Blinking button, until the agent moves on; only the light stops. The next time that signal happens, it lights up for the full duration again.
 
-By default, Thinking pulses every 1.6 s, and Waiting and Finished blink 2 times with 150 ms flashes and a 1.2 s pause. All three are enabled, use the Caps Lock light, and are set to Forever.
+By default, Thinking pulses every 1.6 s, and Waiting and Finished blink 2 times with 150 ms flashes and a 1.2 s pause. All three are enabled, use the Caps Lock light, and are set to Forever, with Max brightness at 100 % and Follow ambient light off.
 
 The Keyboard and Both options use a private, undocumented macOS feature. Each card has its own light source. While Caps Pulse shows a status on the backlight, it takes over keyboard brightness and turns off automatic keyboard brightness. It restores your original brightness and automatic brightness when the status ends, when you change the light source, or when Caps Pulse quits. If the backlight isn't available, Caps Pulse uses the Caps Lock light instead.
 
@@ -85,6 +88,7 @@ Caps Pulse runs only on your Mac and does not collect any data.
 - In Claude and ChatGPT, it looks for buttons such as Stop and Allow by their names. It does not read your conversations.
 - For Claude Code and Codex, it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, after saving a backup. They tell Caps Pulse when a turn starts, ends or needs you. It keeps no prompts or answers.
 - For OpenCode, it adds a plugin at `~/.config/opencode/plugins/caps-pulse.js`. The plugin only reports turn, execution, permission-request and form events, and writes status markers. It sends no prompts, answers, file contents or tool data, and Caps Pulse never reads your conversations.
+- When Follow ambient light is on, Caps Pulse reads the light level from your Mac's built-in ambient light sensor, only to adjust the keyboard backlight brightness. It reads the sensor locally and stores or sends nothing.
 
 To remove the hooks, delete the entries that contain `CapsPulse --hook`. To disconnect OpenCode, remove `~/.config/opencode/plugins/caps-pulse.js`, or restore `caps-pulse.js.before-caps-pulse` if Caps Pulse backed up a different file there.
 
@@ -92,7 +96,7 @@ To remove the hooks, delete the entries that contain `CapsPulse --hook`. To disc
 
 - Thinking, Waiting and Finished each have their own style, rhythm, light source and duration, so the three signals can look different.
 - The Caps Lock light can only be on or off, so its pulse is made of very short flashes. The keyboard backlight dims smoothly instead.
-- Apple doesn't document the way this app controls the Caps Lock light or the keyboard backlight, so a macOS update could break either.
+- Apple doesn't document the way this app controls the Caps Lock light and the keyboard backlight, or how it reads the ambient light sensor, so a macOS update could break any of them.
 - Only chats that are open on screen are followed.
 
 ## Contributing
