@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
         "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "com.github.wez.wezterm",
         "org.alacritty", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
-        "dev.zed.Zed", "com.apple.dt.Xcode", "com.superlogical.rex",
+        "dev.zed.Zed", "com.apple.dt.Xcode", "com.superlogical.rex", "ai.opencode.desktop",
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -247,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             DispatchQueue.main.async {
                 self.checkingAccess = false
                 self.connected = Set(found)
-                for index in self.model.apps.indices {
+                for index in self.model.apps.indices where !self.model.apps[index].isOpenCode {
                     let connected = found.contains(self.model.apps[index].name)
                     if self.model.apps[index].connected != connected {
                         self.model.apps[index].connected = connected
@@ -255,6 +255,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
         }
+    }
+
+    private func connectOpenCode() {
+        let already = TerminalAgents.openCodeConnected
+        let installed = !already && TerminalAgents.installOpenCodePlugin()
+        refreshPanel()
+        let alert = NSAlert()
+        if already {
+            alert.messageText = "OpenCode is connected"
+            alert.informativeText = "Caps Pulse's OpenCode plugin is at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Quit and reopen OpenCode to load it. "
+                + "Caps Pulse only receives turn, permission and form events; it never reads prompts or answers."
+        } else if installed {
+            alert.messageText = "OpenCode connected"
+            alert.informativeText = "Caps Pulse installed its OpenCode plugin at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Quit and reopen OpenCode to load it. "
+                + "Caps Pulse only receives turn, permission and form events; it never reads prompts or answers."
+        } else {
+            alert.messageText = "Couldn't connect OpenCode"
+            alert.informativeText = "Caps Pulse couldn't write its OpenCode plugin at "
+                + "~/.config/opencode/plugins/caps-pulse.js. Check that the file can be written, then try again."
+        }
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func updateLight(instantly: Bool = false) {
@@ -320,6 +345,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             },
             setUp: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showSetup() }
+            },
+            connectOpenCode: { [weak self] in
+                self?.afterMenuCloses { [weak self] in self?.connectOpenCode() }
             },
             about: { [weak self] in
                 self?.afterMenuCloses { [weak self] in self?.showAbout() }
@@ -423,11 +451,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.shortcut = shortcut?.combo.text ?? ""
         model.shortcutWorks = shortcut?.isWorking ?? false
         model.recording = shortcut?.isRecording ?? false
-        model.apps = agents.map { tracker in
+        var apps = agents.map { tracker in
             AppRow(name: tracker.agent.name,
                    icon: tracker.agent.location.map { NSWorkspace.shared.icon(forFile: $0.path) },
                    connected: connected.contains(tracker.agent.name))
         }
+        if TerminalAgents.openCodeInstalled {
+            let bundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.opencode.desktop")
+            apps.append(AppRow(name: "OpenCode",
+                               icon: bundle.map { NSWorkspace.shared.icon(forFile: $0.path) },
+                               connected: TerminalAgents.openCodeConnected,
+                               isOpenCode: true))
+        }
+        model.apps = apps
         model.launchAtLogin = SMAppService.mainApp.status == .enabled
         model.showInDock = showInDock
         model.showInMenuBar = showInMenuBar

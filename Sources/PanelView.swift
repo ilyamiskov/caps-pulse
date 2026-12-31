@@ -5,6 +5,7 @@ struct AppRow: Identifiable {
     let name: String
     var icon: NSImage?          // nil when the app isn't on this Mac
     var connected: Bool
+    var isOpenCode = false
     var id: String { name }
 }
 
@@ -43,6 +44,7 @@ struct PanelActions {
     var toggleAutomaticUpdates: () -> Void
     var download: () -> Void
     var setUp: () -> Void
+    var connectOpenCode: () -> Void
     var about: () -> Void
     var quit: () -> Void
 }
@@ -434,7 +436,7 @@ struct PanelView: View {
 
     @ViewBuilder private func connectButton(_ app: AppRow) -> some View {
         if app.connected {
-            Button(action: actions.setUp) {
+            Button(action: app.isOpenCode ? actions.connectOpenCode : actions.setUp) {
                 HStack(spacing: 5) {
                     Text("Connected").foregroundStyle(.secondary)
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -445,7 +447,7 @@ struct PanelView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(app.name) connected")
         } else {
-            Button("Connect", action: actions.setUp)
+            Button("Connect", action: app.isOpenCode ? actions.connectOpenCode : actions.setUp)
                 .buttonStyle(.borderedProminent)
                 .frame(height: 24)          // keeps both kinds of rows equally tall
                 .accessibilityLabel("Connect \(app.name)")
